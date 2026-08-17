@@ -1,0 +1,1728 @@
+===== app.js =====
+const express = require("express");
+const cors = require("cors");
+const helmet = require("helmet");
+const morgan = require("morgan");
+const rateLimit = require("express-rate-limit");
+
+const routes = require("./routes");
+const { notFound, errorHandler } = require("./middleware/error");
+
+const app = express();
+
+// Security
+app.use(helmet());
+
+// CORS
+app.use(
+  cors({
+    origin: ["http://localhost:5173"],
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  })
+);
+
+// Body parsing
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true }));
+
+// Logging
+app.use(
+  morgan(process.env.NODE_ENV === "production" ? "combined" : "dev")
+);
+
+// Rate limiting
+app.use(
+  "/api",
+  rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 300,
+    standardHeaders: true,
+    legacyHeaders: false,
+  })
+);
+
+// Health check
+app.get("/api/health", (req, res) => {
+  res.json({
+    success: true,
+    service: "shopsphere-api",
+    timestamp: new Date().toISOString(),
+  });
+});
+
+// API routes
+app.use("/api", routes);
+
+// Error handling
+app.use(notFound);
+app.use(errorHandler);
+
+module.exports = app;
+===== db.js =====
+const mongoose = require("mongoose");
+
+async function connectDB() {
+  const uri = process.env.MONGODB_URI;
+  if (!uri) throw new Error("MONGODB_URI is not configured");
+
+  mongoose.set("strictQuery", true);
+  await mongoose.connect(uri);
+  console.log(`MongoDB connected: ${mongoose.connection.host}/${mongoose.connection.name}`);
+}
+
+module.exports = connectDB;
+
+===== address.controller.js =====
+const Address = require("../models/Address");
+const { ok, fail } = require("../utils/apiResponse");
+
+async function list(req, res) {
+  ok(res, await Address.find({ userId: req.user._id }).sort({ isDefault: -1, createdAt: -1 }));
+}
+
+async function create(req, res) {
+  const existing = await Address.exists({ userId: req.user._id });
+  const address = await Address.create({
+    ...req.body,
+    userId: req.user._id,
+    isDefault: !existing
+  });
+  ok(res, address, "Address created.", 201);
+}
+
+async function update(req, res) {
+  const address = await Address.findOneAndUpdate(
+    { _id: req.params.id, userId: req.user._id },
+    req.body,
+    { new: true, runValidators: true }
+  );
+  if (!address) return fail(res, "Address not found.", 404);
+  ok(res, address, "Address updated.");
+}
+
+async function remove(req, res) {
+  const address = await Address.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
+  if (!address) return fail(res, "Address not found.", 404);
+
+  const replacement = await Address.findOne({ userId: req.user._id }).sort({ createdAt: 1 });
+  if (replacement) await Address.findByIdAndUpdate(replacement._id, { isDefault: true });
+  ok(res, null, "Address deleted.");
+}
+
+async function setDefault(req, res) {
+  const address = await Address.findOne({ _id: req.params.id, userId: req.user._id });
+  if (!address) return fail(res, "Address not found.", 404);
+
+  await Address.updateMany({ userId: req.user._id }, { isDefault: false });
+  address.isDefault = true;
+  await address.save();
+  ok(res, address, "Default address updated.");
+}
+
+module.exports = { list, create, update, remove, setDefault };
+
+===== admin.controller.js =====
+const User = require("../models/User");
+const Vendor = require("../models/Vendor");
+const Product = require("../models/Product");
+const Order = require("../models/Order");
+const CustomerIssue = require("../models/CustomerIssue");
+const { ok, fail } = require("../utils/apiResponse");
+
+async function dashboard(req, res) {
+  const [users, vendors, products, orders, openIssues, pendingVendors] = await Promise.all([
+    User.countDocuments(),
+    Vendor.countDocuments(),
+    Product.countDocuments(),
+    Order.countDocuments(),
+    CustomerIssue.countDocuments({ status: { $nin: ["RESOLVED", "CLOSED"] } }),
+    Vendor.countDocuments({ status: "APPLIED" })
+  ]);
+
+  ok(res, { users, vendors, products, orders, openIssues, pendingVendors });
+}
+
+async function vendors(req, res) {
+  ok(res, await Vendor.find().populate("userId", "name email phone status").sort({ createdAt: -1 }));
+}
+
+async function approveVendor(req, res) {
+  const vendor = await Vendor.findById(req.params.id);
+  if (!vendor) return fail(res, "Vendor not found.", 404);
+
+  vendor.status = "VERIFIED";
+  vendor.verifiedAt = new Date();
+  await vendor.save();
+  ok(res, vendor, "Vendor approved.");
+}
+
+async function rejectVendor(req, res) {
+  const vendor = await Vendor.findById(req.params.id);
+  if (!vendor) return fail(res, "Vendor not found.", 404);
+
+  vendor.status = "REJECTED";
+  vendor.verifiedAt = null;
+  await vendor.save();
+  ok(res, vendor, "Vendor rejected.");
+}
+
+async function deleteVendor(req, res) {
+  const vendor = await Vendor.findById(req.params.id);
+  if (!vendor) return fail(res, "Vendor not found.", 404);
+
+  await Vendor.findByIdAndDelete(vendor._id);
+  await User.findByIdAndUpdate(vendor.userId, { status: "DISABLED" });
+  ok(res, null, "Vendor deleted.");
+}
+
+async function users(req, res) {
+  ok(res, await User.find().select("-passwordHash").sort({ createdAt: -1 }));
+}
+
+async function updateUserStatus(req, res) {
+  if (req.params.id === req.user._id.toString()) return fail(res, "You cannot disable your own admin account.", 400);
+  const status = req.body.status;
+  if (!["ACTIVE", "DISABLED"].includes(status)) return fail(res, "Invalid user status.");
+
+  const user = await User.findByIdAndUpdate(req.params.id, { status }, { new: true }).select("-passwordHash");
+  if (!user) return fail(res, "User not found.", 404);
+  ok(res, user, "User status updated.");
+}
+
+async function issues(req, res) {
+  ok(res, await CustomerIssue.find()
+    .populate("userId", "name email")
+    .populate("assignedTo", "name email")
+    .sort({ createdAt: -1 }));
+}
+
+module.exports = {
+  dashboard, vendors, approveVendor, rejectVendor, deleteVendor,
+  users, updateUserStatus, issues
+};
+
+===== auth.controller.js =====
+const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const User = require("../models/User");
+const Vendor = require("../models/Vendor");
+const { ok, fail } = require("../utils/apiResponse");
+
+function tokenFor(user) {
+  return jwt.sign(
+    { id: user._id.toString(), role: user.role },
+    process.env.JWT_SECRET,
+    {
+      expiresIn: process.env.JWT_EXPIRES_IN || "7d",
+    },
+  );
+}
+
+function publicUser(user) {
+  return {
+    id: user._id,
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    role: user.role,
+    status: user.status,
+  };
+}
+
+async function register(req, res) {
+  const { name, email, phone, password } = req.body;
+  if (await User.exists({ email: email.toLowerCase() }))
+    return fail(res, "Email already exists.", 409);
+
+  const passwordHash = await bcrypt.hash(
+    password,
+    Number(process.env.BCRYPT_SALT_ROUNDS || 12),
+  );
+  const user = await User.create({
+    name,
+    email,
+    phone,
+    passwordHash,
+    role: "USER",
+  });
+
+  ok(
+    res,
+    { user: publicUser(user), token: tokenFor(user) },
+    "Account created.",
+    201,
+  );
+}
+
+async function registerVendor(req, res) {
+  const { ownerName, storeName, email, phone, storeAddress, password } =
+    req.body;
+  if (await User.exists({ email: email.toLowerCase() }))
+    return fail(res, "Email already exists.", 409);
+
+  const passwordHash = await bcrypt.hash(
+    password,
+    Number(process.env.BCRYPT_SALT_ROUNDS || 12),
+  );
+  const user = await User.create({
+    name: ownerName,
+    email,
+    phone,
+    passwordHash,
+    role: "VENDOR",
+    status: "ACTIVE",
+  });
+
+  const vendor = await Vendor.create({
+    userId: user._id,
+    storeName,
+    email,
+    phone,
+    storeAddress,
+    status: "APPLIED",
+  });
+
+  ok(
+    res,
+    { user: publicUser(user), vendor },
+    "Vendor application submitted.",
+    201,
+  );
+}
+
+async function login(req, res) {
+  const { email, password } = req.body;
+
+  console.log("\n========== LOGIN DEBUG ==========");
+  console.log("Email received:", JSON.stringify(email));
+  console.log("Password received:", JSON.stringify(password));
+
+  const normalizedEmail = email.trim().toLowerCase();
+
+  console.log("Normalized email:", normalizedEmail);
+
+  const user = await User.findOne({
+    email: normalizedEmail,
+  }).select("+passwordHash");
+
+  console.log("User found:", !!user);
+
+  if (user) {
+    console.log("User email:", user.email);
+    console.log("User role:", user.role);
+    console.log("User status:", user.status);
+    console.log("Password hash exists:", !!user.passwordHash);
+
+    const valid = await bcrypt.compare(password, user.passwordHash);
+
+    console.log("Password valid:", valid);
+  }
+
+  console.log("================================\n");
+
+  if (!user) return fail(res, "Invalid credentials.", 401);
+  if (user.status === "DISABLED") return fail(res, "Account disabled.", 403);
+
+  const valid = await bcrypt.compare(password, user.passwordHash);
+
+  if (!valid) return fail(res, "Invalid credentials.", 401);
+
+  if (user.role === "VENDOR") {
+    const vendor = await Vendor.findOne({ userId: user._id });
+
+    if (!vendor || vendor.status !== "VERIFIED") {
+      return fail(res, "Vendor is not verified yet.", 403);
+    }
+  }
+
+  ok(
+    res,
+    {
+      user: publicUser(user),
+      token: tokenFor(user),
+    },
+    "Login successful.",
+  );
+}
+
+async function me(req, res) {
+  const user = req.user.toObject();
+  if (user.role === "VENDOR")
+    user.vendor = await Vendor.findOne({ userId: user._id });
+  ok(res, user);
+}
+
+module.exports = { register, registerVendor, login, me };
+
+===== cart.controller.js =====
+const CartItem = require("../models/CartItem");
+const Product = require("../models/Product");
+const { ok, fail } = require("../utils/apiResponse");
+
+async function getCart(req, res) {
+  const items = await CartItem.find({ userId: req.user._id }).populate("productId").lean();
+  const mapped = items.map(i => ({
+    id: i._id,
+    productId: i.productId._id,
+    quantity: i.quantity,
+    product: i.productId,
+    subtotal: i.productId.price * i.quantity
+  }));
+  const total = mapped.reduce((sum, i) => sum + i.subtotal, 0);
+  ok(res, { items: mapped, total });
+}
+
+async function addItem(req, res) {
+  const { productId, quantity = 1 } = req.body;
+  const qty = Number(quantity);
+  if (!Number.isInteger(qty) || qty < 1) return fail(res, "Quantity must be a positive integer.");
+
+  const product = await Product.findById(productId);
+  if (!product) return fail(res, "Product not found.", 404);
+  if (product.stock < qty) return fail(res, "Insufficient stock.", 409);
+
+  const item = await CartItem.findOneAndUpdate(
+    { userId: req.user._id, productId },
+    { $inc: { quantity: qty } },
+    { new: true, upsert: true, setDefaultsOnInsert: true }
+  );
+
+  if (item.quantity > product.stock) {
+    item.quantity = product.stock;
+    await item.save();
+  }
+
+  ok(res, item, "Added to cart.");
+}
+
+async function updateItem(req, res) {
+  const qty = Number(req.body.quantity);
+  if (!Number.isInteger(qty) || qty < 1) return removeItem(req, res);
+
+  const item = await CartItem.findOne({ _id: req.params.id, userId: req.user._id });
+  if (!item) return fail(res, "Cart item not found.", 404);
+
+  const product = await Product.findById(item.productId);
+  if (!product) return fail(res, "Product no longer exists.", 404);
+  if (qty > product.stock) return fail(res, "Quantity exceeds available stock.", 409);
+
+  item.quantity = qty;
+  await item.save();
+  ok(res, item, "Cart updated.");
+}
+
+async function removeItem(req, res) {
+  const item = await CartItem.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
+  if (!item) return fail(res, "Cart item not found.", 404);
+  ok(res, null, "Cart item removed.");
+}
+
+module.exports = { getCart, addItem, updateItem, removeItem };
+
+===== issue.controller.js =====
+const CustomerIssue = require("../models/CustomerIssue");
+const Order = require("../models/Order");
+const OrderItem = require("../models/OrderItem");
+const { ok, fail } = require("../utils/apiResponse");
+
+async function create(req, res) {
+  if (req.body.orderId) {
+    const order = await Order.findOne({ _id: req.body.orderId, userId: req.user._id });
+    if (!order) return fail(res, "Order does not belong to you.", 403);
+  }
+
+  const issue = await CustomerIssue.create({
+    ...req.body,
+    userId: req.user._id
+  });
+  ok(res, issue, "Issue submitted.", 201);
+}
+
+async function list(req, res) {
+  let filter = {};
+
+  if (req.user.role === "USER") {
+    filter.userId = req.user._id;
+  } else if (req.user.role === "VENDOR") {
+    const vendorOrders = await OrderItem.find({ vendorId: req.user._id }).distinct("orderId");
+    filter = {
+      $or: [
+        { assignedTo: req.user._id },
+        { orderId: { $in: vendorOrders } }
+      ]
+    };
+  }
+
+  if (req.query.status) filter.status = req.query.status;
+  if (req.query.priority) filter.priority = req.query.priority;
+  if (req.query.assignedTo) filter.assignedTo = req.query.assignedTo;
+
+  ok(res, await CustomerIssue.find(filter)
+    .populate("userId", "name email")
+    .populate("assignedTo", "name email role")
+    .sort({ createdAt: -1 }));
+}
+
+async function getById(req, res) {
+  const issue = await CustomerIssue.findById(req.params.id)
+    .populate("userId", "name email")
+    .populate("assignedTo", "name email role");
+
+  if (!issue) return fail(res, "Issue not found.", 404);
+
+  if (req.user.role === "USER" && issue.userId._id.toString() !== req.user._id.toString()) {
+    return fail(res, "Issue not found.", 404);
+  }
+
+  if (req.user.role === "VENDOR") {
+    const related = issue.orderId
+      ? await OrderItem.exists({ orderId: issue.orderId, vendorId: req.user._id })
+      : issue.assignedTo?._id?.toString() === req.user._id.toString();
+    if (!related) return fail(res, "Issue not found.", 404);
+  }
+
+  ok(res, issue);
+}
+
+async function update(req, res) {
+  const issue = await CustomerIssue.findById(req.params.id);
+  if (!issue) return fail(res, "Issue not found.", 404);
+
+  if (req.user.role === "USER" && issue.userId.toString() !== req.user._id.toString()) {
+    return fail(res, "Issue not found.", 404);
+  }
+
+  if (req.user.role === "VENDOR") {
+    const related = issue.orderId && await OrderItem.exists({ orderId: issue.orderId, vendorId: req.user._id });
+    if (!related && issue.assignedTo?.toString() !== req.user._id.toString()) {
+      return fail(res, "You cannot modify this issue.", 403);
+    }
+    const allowed = ["status", "response"];
+    Object.keys(req.body).forEach(k => {
+      if (allowed.includes(k)) issue[k] = req.body[k];
+    });
+  } else {
+    Object.assign(issue, req.body);
+  }
+
+  if (issue.status === "RESOLVED" || issue.status === "CLOSED") {
+    issue.resolvedAt = issue.resolvedAt || new Date();
+  } else {
+    issue.resolvedAt = undefined;
+  }
+
+  await issue.save();
+  ok(res, issue, "Issue updated.");
+}
+
+module.exports = { create, list, getById, update };
+
+===== order.controller.js =====
+const mongoose = require("mongoose");
+const CartItem = require("../models/CartItem");
+const Product = require("../models/Product");
+const Order = require("../models/Order");
+const OrderItem = require("../models/OrderItem");
+const OrderStatusHistory = require("../models/OrderStatusHistory");
+const Address = require("../models/Address");
+const { ok, fail } = require("../utils/apiResponse");
+const { VENDOR_NEXT_STATUS } = require("../utils/status");
+
+async function createOrder(req, res) {
+  const { addressId } = req.body;
+  const address = await Address.findOne({ _id: addressId, userId: req.user._id });
+  if (!address) return fail(res, "Delivery address not found.", 404);
+
+  const cart = await CartItem.find({ userId: req.user._id }).populate("productId");
+  if (!cart.length) return fail(res, "Cart is empty.", 400);
+
+  for (const item of cart) {
+    if (!item.productId) return fail(res, "A cart product no longer exists.", 409);
+    if (item.quantity > item.productId.stock) {
+      return fail(res, `Insufficient stock for ${item.productId.name}.`, 409);
+    }
+  }
+
+  const totalAmount = cart.reduce((sum, item) => sum + item.quantity * item.productId.price, 0);
+
+  // For local MongoDB this works without a replica set. In production, wrap
+  // stock decrement + order creation in a MongoDB transaction.
+  const order = await Order.create({
+    userId: req.user._id,
+    addressId,
+    status: "PLACED",
+    totalAmount,
+    orderedAt: new Date(),
+    updatedAt: new Date()
+  });
+
+  const orderItems = [];
+  const history = [];
+
+  for (const item of cart) {
+    const product = item.productId;
+    const updated = await Product.findOneAndUpdate(
+      { _id: product._id, stock: { $gte: item.quantity } },
+      { $inc: { stock: -item.quantity } },
+      { new: true }
+    );
+    if (!updated) {
+      await Order.findByIdAndDelete(order._id);
+      await OrderItem.deleteMany({ orderId: order._id });
+      return fail(res, `Stock changed while ordering ${product.name}. Please retry.`, 409);
+    }
+
+    const orderItem = await OrderItem.create({
+      orderId: order._id,
+      productId: product._id,
+      vendorId: product.vendorId,
+      name: product.name,
+      quantity: item.quantity,
+      unitPrice: product.price,
+      vendorStatus: "PLACED"
+    });
+
+    orderItems.push(orderItem);
+    history.push({
+      orderId: order._id,
+      orderItemId: orderItem._id,
+      status: "PLACED",
+      updatedBy: req.user._id,
+      remarks: "Order placed"
+    });
+  }
+
+  await OrderStatusHistory.insertMany(history);
+  await CartItem.deleteMany({ userId: req.user._id });
+
+  ok(res, await getOrderObject(order._id, req.user), "Order placed.", 201);
+}
+
+async function getOrderObject(orderId, requester) {
+  const order = await Order.findById(orderId).populate("addressId").lean();
+  if (!order) return null;
+
+  let itemQuery = { orderId: order._id };
+  if (requester.role === "VENDOR") itemQuery.vendorId = requester._id;
+
+  const items = await OrderItem.find(itemQuery).lean();
+  const itemIds = items.map(i => i._id);
+  const histories = await OrderStatusHistory.find({ orderItemId: { $in: itemIds } }).sort({ timestamp: 1 }).lean();
+
+  return {
+    ...order,
+    items: items.map(item => ({
+      ...item,
+      tracking: histories
+        .filter(h => h.orderItemId.toString() === item._id.toString())
+        .map(h => ({ status: h.status, date: h.timestamp, remarks: h.remarks }))
+    }))
+  };
+}
+
+async function listMyOrders(req, res) {
+  const orders = await Order.find({ userId: req.user._id }).sort({ orderedAt: -1 }).lean();
+  const result = [];
+  for (const order of orders) {
+    result.push(await getOrderObject(order._id, req.user));
+  }
+  ok(res, result);
+}
+
+async function getById(req, res) {
+  const order = await Order.findById(req.params.id);
+  if (!order) return fail(res, "Order not found.", 404);
+
+  if (req.user.role === "USER" && order.userId.toString() !== req.user._id.toString()) {
+    return fail(res, "Order not found.", 404);
+  }
+
+  if (req.user.role === "VENDOR") {
+    const hasVendorItem = await OrderItem.exists({ orderId: order._id, vendorId: req.user._id });
+    if (!hasVendorItem) return fail(res, "Order not found.", 404);
+  }
+
+  ok(res, await getOrderObject(order._id, req.user));
+}
+
+async function tracking(req, res) {
+  const order = await Order.findById(req.params.id).lean();
+  if (!order) return fail(res, "Order not found.", 404);
+
+  if (req.user.role === "USER" && order.userId.toString() !== req.user._id.toString()) {
+    return fail(res, "Order not found.", 404);
+  }
+
+  const items = await OrderItem.find({ orderId: order._id }).lean();
+  const histories = await OrderStatusHistory.find({ orderId: order._id }).sort({ timestamp: 1 }).lean();
+
+  ok(res, {
+    orderId: order._id,
+    items: items.map(item => ({
+      itemId: item._id,
+      status: item.vendorStatus,
+      tracking: histories.filter(h => h.orderItemId.toString() === item._id.toString())
+    }))
+  });
+}
+
+async function vendorList(req, res) {
+  const items = await OrderItem.find({ vendorId: req.user._id }).lean();
+  const orderIds = [...new Set(items.map(i => i.orderId.toString()))];
+  const orders = await Order.find({ _id: { $in: orderIds } }).populate("userId", "name email phone").sort({ orderedAt: -1 }).lean();
+
+  ok(res, orders.map(order => ({
+    ...order,
+    items: items.filter(i => i.orderId.toString() === order._id.toString())
+  })));
+}
+
+async function vendorUpdateStatus(req, res) {
+  const { status, remarks } = req.body;
+  const item = await OrderItem.findOne({ _id: req.params.itemId, orderId: req.params.orderId, vendorId: req.user._id });
+  if (!item) return fail(res, "Order item not found for this vendor.", 404);
+
+  const allowed = VENDOR_NEXT_STATUS[item.vendorStatus] || [];
+  if (!allowed.includes(status)) {
+    return fail(res, `Invalid vendor transition from ${item.vendorStatus} to ${status}.`, 400);
+  }
+
+  item.vendorStatus = status;
+  await item.save();
+
+  await OrderStatusHistory.create({
+    orderId: item.orderId,
+    orderItemId: item._id,
+    status,
+    updatedBy: req.user._id,
+    remarks: remarks || `Vendor updated status to ${status}`
+  });
+
+  await syncOrderStatus(item.orderId);
+  ok(res, item, "Order item status updated.");
+}
+
+async function adminUpdateStatus(req, res) {
+  const { status, remarks } = req.body;
+  const item = await OrderItem.findOne({ _id: req.params.itemId, orderId: req.params.orderId });
+  if (!item) return fail(res, "Order item not found.", 404);
+
+  item.vendorStatus = status;
+  await item.save();
+
+  await OrderStatusHistory.create({
+    orderId: item.orderId,
+    orderItemId: item._id,
+    status,
+    updatedBy: req.user._id,
+    remarks: remarks || `Admin updated status to ${status}`
+  });
+
+  await syncOrderStatus(item.orderId);
+  ok(res, item, "Order status updated.");
+}
+
+async function syncOrderStatus(orderId) {
+  const items = await OrderItem.find({ orderId }).lean();
+  if (!items.length) return;
+
+  const statuses = items.map(i => i.vendorStatus);
+  let status = "PLACED";
+
+  if (statuses.every(s => s === "DELIVERED")) status = "DELIVERED";
+  else if (statuses.every(s => s === "OUT_FOR_DELIVERY" || s === "DELIVERED")) status = "OUT_FOR_DELIVERY";
+  else if (statuses.every(s => ["DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED"].includes(s))) status = "DISPATCHED";
+  else if (statuses.every(s => ["PACKED", "DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED"].includes(s))) status = "PACKED";
+  else if (statuses.every(s => ["CONFIRMED", "PACKED", "DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED"].includes(s))) status = "CONFIRMED";
+  else if (statuses.some(s => s === "CANCELLED") && statuses.every(s => ["CANCELLED", "DELIVERED"].includes(s))) status = "CANCELLED";
+  else status = "PLACED";
+
+  await Order.findByIdAndUpdate(orderId, { status, updatedAt: new Date() });
+}
+
+async function adminList(req, res) {
+  const orders = await Order.find().populate("userId", "name email").sort({ orderedAt: -1 }).lean();
+  const ids = orders.map(o => o._id);
+  const items = await OrderItem.find({ orderId: { $in: ids } }).lean();
+  ok(res, orders.map(o => ({ ...o, items: items.filter(i => i.orderId.toString() === o._id.toString()) })));
+}
+
+module.exports = {
+  createOrder, listMyOrders, getById, tracking, vendorList,
+  vendorUpdateStatus, adminUpdateStatus, adminList
+};
+
+===== product.controller.js =====
+const Product = require("../models/Product");
+const Review = require("../models/Review");
+const Vendor = require("../models/Vendor");
+const { ok, fail } = require("../utils/apiResponse");
+const { pagination, buildProductFilter, productSort } = require("../utils/query");
+
+async function list(req, res) {
+  const { page, limit, skip } = pagination(req);
+  const filter = buildProductFilter(req.query);
+  const [items, total] = await Promise.all([
+    Product.find(filter).sort(productSort(req.query.sort)).skip(skip).limit(limit).lean(),
+    Product.countDocuments(filter)
+  ]);
+
+  ok(res, {
+    items,
+    pagination: { page, limit, total, pages: Math.max(1, Math.ceil(total / limit)) }
+  });
+}
+
+async function getById(req, res) {
+  const product = await Product.findById(req.params.id).lean();
+  if (!product) return fail(res, "Product not found.", 404);
+
+  const [vendor, reviews] = await Promise.all([
+    Vendor.findOne({ userId: product.vendorId }).lean(),
+    Review.find({ productId: product._id }).populate("userId", "name").sort({ createdAt: -1 }).lean()
+  ]);
+
+  ok(res, { product, vendor, reviews });
+}
+
+async function create(req, res) {
+  const product = await Product.create({
+    ...req.body,
+    vendorId: req.user._id
+  });
+  ok(res, product, "Product created.", 201);
+}
+
+async function update(req, res) {
+  const product = await Product.findOneAndUpdate(
+    { _id: req.params.id, vendorId: req.user._id },
+    req.body,
+    { new: true, runValidators: true }
+  );
+  if (!product) return fail(res, "Product not found or not owned by you.", 404);
+  ok(res, product, "Product updated.");
+}
+
+async function remove(req, res) {
+  const product = await Product.findOneAndDelete({ _id: req.params.id, vendorId: req.user._id });
+  if (!product) return fail(res, "Product not found or not owned by you.", 404);
+  ok(res, null, "Product deleted.");
+}
+
+async function updateStock(req, res) {
+  const quantity = Number(req.body.stock);
+  if (!Number.isInteger(quantity) || quantity < 0) return fail(res, "Stock must be a non-negative integer.");
+
+  const product = await Product.findOneAndUpdate(
+    { _id: req.params.id, vendorId: req.user._id },
+    { stock: quantity },
+    { new: true, runValidators: true }
+  );
+  if (!product) return fail(res, "Product not found or not owned by you.", 404);
+  ok(res, product, "Stock updated.");
+}
+
+module.exports = { list, getById, create, update, remove, updateStock };
+
+===== review.controller.js =====
+const Review = require("../models/Review");
+const Product = require("../models/Product");
+const Order = require("../models/Order");
+const OrderItem = require("../models/OrderItem");
+const { ok, fail } = require("../utils/apiResponse");
+
+async function listForProduct(req, res) {
+  const reviews = await Review.find({ productId: req.params.productId })
+    .populate("userId", "name")
+    .sort({ createdAt: -1 });
+  ok(res, reviews);
+}
+
+async function create(req, res) {
+  const { rating, review } = req.body;
+  const product = await Product.findById(req.params.productId);
+  if (!product) return fail(res, "Product not found.", 404);
+
+  const purchased = await Order.exists({
+    userId: req.user._id,
+    status: { $nin: ["CANCELLED", "RETURNED"] }
+  });
+
+  if (!purchased || !(await OrderItem.exists({
+    orderId: { $in: await Order.find({ userId: req.user._id }).distinct("_id") },
+    productId: product._id
+  }))) {
+    return fail(res, "Purchase required before reviewing.", 403);
+  }
+
+  if (await Review.exists({ productId: product._id, userId: req.user._id })) {
+    return fail(res, "Already reviewed.", 409);
+  }
+
+  const created = await Review.create({
+    productId: product._id,
+    userId: req.user._id,
+    rating: Number(rating),
+    review
+  });
+
+  await recalculateRating(product._id);
+  ok(res, created, "Review submitted.", 201);
+}
+
+async function update(req, res) {
+  const review = await Review.findOneAndUpdate(
+    { _id: req.params.id, userId: req.user._id },
+    { rating: req.body.rating, review: req.body.review },
+    { new: true, runValidators: true }
+  );
+  if (!review) return fail(res, "Review not found.", 404);
+  await recalculateRating(review.productId);
+  ok(res, review, "Review updated.");
+}
+
+async function remove(req, res) {
+  const filter = req.user.role === "ADMIN"
+    ? { _id: req.params.id }
+    : { _id: req.params.id, userId: req.user._id };
+
+  const review = await Review.findOneAndDelete(filter);
+  if (!review) return fail(res, "Review not found.", 404);
+  await recalculateRating(review.productId);
+  ok(res, null, "Review deleted.");
+}
+
+async function recalculateRating(productId) {
+  const stats = await Review.aggregate([
+    { $match: { productId: productId } },
+    { $group: { _id: "$productId", avg: { $avg: "$rating" }, count: { $sum: 1 } } }
+  ]);
+
+  const rating = stats[0] ? Number(stats[0].avg.toFixed(2)) : 0;
+  const count = stats[0] ? stats[0].count : 0;
+  await Product.findByIdAndUpdate(productId, { rating, reviewCount: count });
+}
+
+module.exports = { listForProduct, create, update, remove };
+
+===== vendor.controller.js =====
+const Vendor = require("../models/Vendor");
+const Product = require("../models/Product");
+const OrderItem = require("../models/OrderItem");
+const Order = require("../models/Order");
+const CustomerIssue = require("../models/CustomerIssue");
+const { ok, fail } = require("../utils/apiResponse");
+
+async function profile(req, res) {
+  const vendor = await Vendor.findOne({ userId: req.user._id });
+  if (!vendor) return fail(res, "Vendor profile not found.", 404);
+  ok(res, vendor);
+}
+
+async function dashboard(req, res) {
+  const [productCount, products, itemCount, issues] = await Promise.all([
+    Product.countDocuments({ vendorId: req.user._id }),
+    Product.find({ vendorId: req.user._id }).select("stock"),
+    OrderItem.countDocuments({ vendorId: req.user._id }),
+    CustomerIssue.countDocuments({
+      $or: [
+        { assignedTo: req.user._id },
+        { orderId: { $in: await OrderItem.find({ vendorId: req.user._id }).distinct("orderId") } }
+      ],
+      status: { $nin: ["RESOLVED", "CLOSED"] }
+    })
+  ]);
+
+  const orderIds = await OrderItem.find({ vendorId: req.user._id }).distinct("orderId");
+  const orderDocs = await Order.find({ _id: { $in: orderIds } }).lean();
+  const items = await OrderItem.find({ vendorId: req.user._id }).lean();
+
+  const sales = items.reduce((sum, item) => sum + item.quantity * item.unitPrice, 0);
+
+  ok(res, {
+    products: productCount,
+    orders: orderDocs.length,
+    lowStock: products.filter(p => p.stock < 10).length,
+    openIssues: issues,
+    sales
+  });
+}
+
+module.exports = { profile, dashboard };
+
+===== auth.js =====
+const jwt = require("jsonwebtoken");
+const User = require("../models/User");
+
+async function authenticate(req, res, next) {
+  const header = req.headers.authorization || "";
+  const token = header.startsWith("Bearer ") ? header.slice(7) : null;
+
+  if (!token) return res.status(401).json({ success: false, message: "Authentication required." });
+
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(payload.id).select("-passwordHash");
+    if (!user) return res.status(401).json({ success: false, message: "User no longer exists." });
+    if (user.status === "DISABLED") return res.status(403).json({ success: false, message: "Account disabled." });
+    req.user = user;
+    next();
+  } catch {
+    return res.status(401).json({ success: false, message: "Invalid or expired token." });
+  }
+}
+
+function authorize(...roles) {
+  return (req, res, next) => {
+    if (!req.user || !roles.includes(req.user.role)) {
+      return res.status(403).json({ success: false, message: "You do not have permission for this resource." });
+    }
+    next();
+  };
+}
+
+module.exports = { authenticate, authorize };
+
+===== error.js =====
+function notFound(req, res) {
+  res.status(404).json({ success: false, message: `Route not found: ${req.method} ${req.originalUrl}` });
+}
+
+function errorHandler(err, req, res, next) {
+  console.error(err);
+
+  if (err.name === "ValidationError") {
+    return res.status(400).json({
+      success: false,
+      message: "Validation error.",
+      details: Object.values(err.errors).map(e => e.message)
+    });
+  }
+  if (err.code === 11000) {
+    return res.status(409).json({
+      success: false,
+      message: "A record with a unique field already exists.",
+      details: err.keyValue
+    });
+  }
+
+  if (err.name === "CastError") {
+    return res.status(400).json({ success: false, message: "Invalid resource ID." });
+  }
+
+  res.status(err.status || 500).json({
+    success: false,
+    message: err.status ? err.message : "Internal server error."
+  });
+}
+
+module.exports = { notFound, errorHandler };
+
+===== validate.js =====
+function validate(schema, source = "body") {
+  return (req, res, next) => {
+    const result = schema.safeParse(req[source]);
+
+    if (!result.success) {
+      console.log("VALIDATION FAILED");
+      console.log("Received body:", req[source]);
+      console.log("Validation errors:", result.error.issues);
+
+      return res.status(400).json({
+        success: false,
+        message: "Invalid request.",
+        details: result.error.issues.map((i) => ({
+          path: i.path,
+          message: i.message,
+        })),
+      });
+    }
+
+    req[source] = result.data;
+    next();
+  };
+}
+
+module.exports = validate;
+
+===== Address.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  type: { type: String, enum: ["Home", "Office", "Other"], default: "Home" },
+  addressLine: { type: String, required: true, trim: true },
+  city: { type: String, required: true, trim: true },
+  state: { type: String, required: true, trim: true },
+  pincode: { type: String, required: true, trim: true }
+}, { timestamps: true });
+
+schema.index({ userId: 1, isDefault: 1 });
+
+schema.add({
+  isDefault: { type: Boolean, default: false }
+});
+
+module.exports = mongoose.model("Address", schema);
+
+===== CartItem.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  productId: { type: mongoose.Schema.Types.ObjectId, ref: "Product", required: true },
+  quantity: { type: Number, required: true, min: 1 }
+}, { timestamps: true });
+
+schema.index({ userId: 1, productId: 1 }, { unique: true });
+
+module.exports = mongoose.model("CartItem", schema);
+
+===== CustomerIssue.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  orderId: { type: mongoose.Schema.Types.ObjectId, ref: "Order", default: null, index: true },
+  productId: { type: mongoose.Schema.Types.ObjectId, ref: "Product", default: null, index: true },
+  subject: { type: String, required: true, trim: true },
+  description: { type: String, required: true, trim: true },
+  status: { type: String, enum: ["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"], default: "OPEN", index: true },
+  priority: { type: String, enum: ["LOW", "MEDIUM", "HIGH", "URGENT"], default: "MEDIUM", index: true },
+  assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  response: String,
+  resolvedAt: Date
+}, { timestamps: true });
+
+module.exports = mongoose.model("CustomerIssue", schema);
+
+===== Order.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  addressId: { type: mongoose.Schema.Types.ObjectId, ref: "Address", required: true },
+  status: { type: String, enum: ["PLACED", "CONFIRMED", "PACKED", "DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "RETURNED"], default: "PLACED", index: true },
+  totalAmount: { type: Number, required: true, min: 0 },
+  orderedAt: { type: Date, default: Date.now },
+  updatedAt: { type: Date, default: Date.now }
+}, { timestamps: true });
+
+module.exports = mongoose.model("Order", schema);
+
+===== OrderItem.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  orderId: { type: mongoose.Schema.Types.ObjectId, ref: "Order", required: true, index: true },
+  productId: { type: mongoose.Schema.Types.ObjectId, ref: "Product", required: true },
+  vendorId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  name: { type: String, required: true },
+  quantity: { type: Number, required: true, min: 1 },
+  unitPrice: { type: Number, required: true, min: 0 },
+  vendorStatus: { type: String, enum: ["PLACED", "CONFIRMED", "PACKED", "DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "RETURNED"], default: "PLACED" }
+}, { timestamps: true });
+
+module.exports = mongoose.model("OrderItem", schema);
+
+===== OrderStatusHistory.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  orderId: { type: mongoose.Schema.Types.ObjectId, ref: "Order", required: true, index: true },
+  orderItemId: { type: mongoose.Schema.Types.ObjectId, ref: "OrderItem" },
+  status: { type: String, enum: ["PLACED", "CONFIRMED", "PACKED", "DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "RETURNED"], required: true },
+  updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+  timestamp: { type: Date, default: Date.now },
+  remarks: String
+}, { timestamps: false });
+
+schema.index({ orderItemId: 1, timestamp: 1 });
+
+module.exports = mongoose.model("OrderStatusHistory", schema);
+
+===== Product.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  vendorId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  name: { type: String, required: true, trim: true, index: true },
+  description: { type: String, required: true },
+  brand: { type: String, required: true, trim: true, index: true },
+  category: {
+    type: String,
+    enum: ["ELECTRONICS", "MOBILE", "LAPTOP", "AUDIO", "TV", "HOME_APPLIANCES", "ACCESSORIES", "OTHER"],
+    required: true,
+    index: true
+  },
+  price: { type: Number, required: true, min: 0 },
+  stock: { type: Number, required: true, min: 0, default: 0 },
+  imageUrl: String,
+  rating: { type: Number, min: 0, max: 5, default: 0 },
+  reviewCount: { type: Number, default: 0 }
+}, { timestamps: true });
+
+schema.index({ name: "text", brand: "text", description: "text" });
+schema.index({ category: 1, price: 1, rating: -1 });
+
+module.exports = mongoose.model("Product", schema);
+
+===== Review.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  productId: { type: mongoose.Schema.Types.ObjectId, ref: "Product", required: true, index: true },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
+  rating: { type: Number, required: true, min: 1, max: 5 },
+  review: { type: String, required: true, trim: true },
+  createdAt: { type: Date, default: Date.now }
+}, { timestamps: true });
+
+schema.index({ productId: 1, userId: 1 }, { unique: true });
+
+module.exports = mongoose.model("Review", schema);
+
+===== User.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  name: { type: String, required: true, trim: true },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true, index: true },
+  phone: { type: String, trim: true },
+  passwordHash: { type: String, required: true, select: false },
+  role: { type: String, enum: ["USER", "VENDOR", "ADMIN"], default: "USER", index: true },
+  status: { type: String, enum: ["ACTIVE", "DISABLED"], default: "ACTIVE", index: true }
+}, { timestamps: true });
+
+module.exports = mongoose.model("User", schema);
+
+===== Vendor.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema({
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, unique: true, index: true },
+  storeName: { type: String, required: true, trim: true },
+  email: { type: String, required: true, lowercase: true, trim: true },
+  phone: String,
+  storeAddress: { type: String, required: true },
+  status: { type: String, enum: ["APPLIED", "VERIFIED", "REJECTED", "UNVERIFIED"], default: "APPLIED", index: true },
+  verifiedAt: Date
+}, { timestamps: true });
+
+module.exports = mongoose.model("Vendor", schema);
+
+===== address.routes.js =====
+const router = require("express").Router();
+const controller = require("../controllers/address.controller");
+const { authenticate, authorize } = require("../middleware/auth");
+
+router.use(authenticate, authorize("USER"));
+router.get("/", controller.list);
+router.post("/", controller.create);
+router.put("/:id", controller.update);
+router.delete("/:id", controller.remove);
+router.patch("/:id/default", controller.setDefault);
+
+module.exports = router;
+
+===== admin.routes.js =====
+const router = require("express").Router();
+const controller = require("../controllers/admin.controller");
+const { authenticate, authorize } = require("../middleware/auth");
+
+router.use(authenticate, authorize("ADMIN"));
+
+router.get("/dashboard", controller.dashboard);
+router.get("/vendors", controller.vendors);
+router.patch("/vendors/:id/approve", controller.approveVendor);
+router.patch("/vendors/:id/reject", controller.rejectVendor);
+router.delete("/vendors/:id", controller.deleteVendor);
+router.get("/users", controller.users);
+router.patch("/users/:id/status", controller.updateUserStatus);
+router.get("/issues", controller.issues);
+
+module.exports = router;
+
+===== auth.routes.js =====
+const router = require("express").Router();
+const controller = require("../controllers/auth.controller");
+const validate = require("../middleware/validate");
+const { authenticate } = require("../middleware/auth");
+const { registerSchema, vendorRegisterSchema, loginSchema } = require("../validators/auth");
+
+router.post("/register", validate(registerSchema), controller.register);
+router.post("/vendor/register", validate(vendorRegisterSchema), controller.registerVendor);
+router.post("/login", validate(loginSchema), controller.login);
+router.post("/logout", authenticate, (req, res) => res.json({ success: true, message: "Logged out." }));
+router.get("/me", authenticate, controller.me);
+
+module.exports = router;
+
+===== cart.routes.js =====
+const router = require("express").Router();
+const controller = require("../controllers/cart.controller");
+const { authenticate, authorize } = require("../middleware/auth");
+
+router.use(authenticate, authorize("USER"));
+router.get("/", controller.getCart);
+router.post("/items", controller.addItem);
+router.patch("/items/:id", controller.updateItem);
+router.delete("/items/:id", controller.removeItem);
+
+module.exports = router;
+
+===== index.js =====
+const router = require("express").Router();
+
+router.use("/auth", require("./auth.routes"));
+router.use("/users", require("./user.routes"));
+router.use("/products", require("./product.routes"));
+router.use("/addresses", require("./address.routes"));
+router.use("/cart", require("./cart.routes"));
+router.use("/orders", require("./order.routes"));
+router.use("/reviews", require("./review.routes"));
+router.use("/issues", require("./issue.routes"));
+router.use("/vendor", require("./vendor.routes"));
+router.use("/admin", require("./admin.routes"));
+
+module.exports = router;
+
+===== issue.routes.js =====
+const router = require("express").Router();
+const controller = require("../controllers/issue.controller");
+const validate = require("../middleware/validate");
+const { authenticate, authorize } = require("../middleware/auth");
+const { createIssueSchema, updateIssueSchema } = require("../validators/issue");
+
+router.use(authenticate);
+router.post("/", authorize("USER"), validate(createIssueSchema), controller.create);
+router.get("/", authorize("USER", "VENDOR", "ADMIN"), controller.list);
+router.get("/:id", authorize("USER", "VENDOR", "ADMIN"), controller.getById);
+router.patch("/:id", authorize("USER", "VENDOR", "ADMIN"), validate(updateIssueSchema), controller.update);
+
+module.exports = router;
+
+===== order.routes.js =====
+const router = require("express").Router();
+const controller = require("../controllers/order.controller");
+const validate = require("../middleware/validate");
+const { authenticate, authorize } = require("../middleware/auth");
+const { createOrderSchema, statusSchema } = require("../validators/order");
+
+router.post("/", authenticate, authorize("USER"), validate(createOrderSchema), controller.createOrder);
+
+router.get("/", authenticate, authorize("USER"), controller.listMyOrders);
+
+router.get("/vendor/list", authenticate, authorize("VENDOR"), controller.vendorList);
+
+router.patch(
+  "/vendor/:orderId/items/:itemId/status",
+  authenticate,
+  authorize("VENDOR"),
+  validate(statusSchema),
+  controller.vendorUpdateStatus
+);
+
+router.get("/admin/list", authenticate, authorize("ADMIN"), controller.adminList);
+
+router.patch(
+  "/admin/:orderId/items/:itemId/status",
+  authenticate,
+  authorize("ADMIN"),
+  validate(statusSchema),
+  controller.adminUpdateStatus
+);
+
+router.get("/:id", authenticate, authorize("USER", "VENDOR", "ADMIN"), controller.getById);
+
+router.get(
+  "/:id/tracking",
+  authenticate,
+  authorize("USER", "VENDOR", "ADMIN"),
+  controller.tracking
+);
+module.exports = router;
+
+===== product.routes.js =====
+const router = require("express").Router();
+const controller = require("../controllers/product.controller");
+const validate = require("../middleware/validate");
+const { authenticate, authorize } = require("../middleware/auth");
+const { productSchema } = require("../validators/product");
+
+router.get("/", controller.list);
+router.get("/:id", controller.getById);
+router.post("/", authenticate, authorize("VENDOR"), validate(productSchema), controller.create);
+router.put("/:id", authenticate, authorize("VENDOR"), validate(productSchema.partial()), controller.update);
+router.delete("/:id", authenticate, authorize("VENDOR"), controller.remove);
+router.patch("/:id/stock", authenticate, authorize("VENDOR"), controller.updateStock);
+
+module.exports = router;
+
+===== review.routes.js =====
+const router = require("express").Router();
+const controller = require("../controllers/review.controller");
+const { authenticate, authorize } = require("../middleware/auth");
+
+router.get("/product/:productId", controller.listForProduct);
+router.post("/product/:productId", authenticate, authorize("USER"), controller.create);
+router.put("/:id", authenticate, authorize("USER"), controller.update);
+router.delete("/:id", authenticate, authorize("USER", "ADMIN"), controller.remove);
+
+module.exports = router;
+
+===== user.routes.js =====
+const router = require("express").Router();
+const User = require("../models/User");
+const { authenticate, authorize } = require("../middleware/auth");
+const { ok, fail } = require("../utils/apiResponse");
+
+router.get("/me", authenticate, authorize("USER"), async (req, res) => ok(res, req.user));
+
+router.patch("/me", authenticate, async (req, res) => {
+  const allowed = ["name", "phone"];
+  const updates = {};
+  for (const key of allowed) if (req.body[key] !== undefined) updates[key] = req.body[key];
+
+  const user = await User.findByIdAndUpdate(req.user._id, updates, { new: true }).select("-passwordHash");
+  if (!user) return fail(res, "User not found.", 404);
+  ok(res, user, "Profile updated.");
+});
+
+module.exports = router;
+
+===== vendor.routes.js =====
+const router = require("express").Router();
+const controller = require("../controllers/vendor.controller");
+const { authenticate, authorize } = require("../middleware/auth");
+
+router.use(authenticate, authorize("VENDOR"));
+router.get("/profile", controller.profile);
+router.get("/dashboard", controller.dashboard);
+
+module.exports = router;
+
+===== seed.js =====
+require("dotenv").config();
+const bcrypt = require("bcryptjs");
+const mongoose = require("mongoose");
+const connectDB = require("../config/db");
+const User = require("../models/User");
+const Vendor = require("../models/Vendor");
+const Address = require("../models/Address");
+const Product = require("../models/Product");
+
+async function run() {
+  await connectDB();
+
+  await Promise.all([
+    User.deleteMany({}),
+    Vendor.deleteMany({}),
+    Address.deleteMany({}),
+    Product.deleteMany({})
+  ]);
+
+  const hash = p => bcrypt.hash(p, Number(process.env.BCRYPT_SALT_ROUNDS || 12));
+
+  const [userPassword, vendorPassword, adminPassword, pendingPassword] = await Promise.all([
+    hash("user123"), hash("vendor123"), hash("admin123"), hash("vendor123")
+  ]);
+
+  const users = await User.insertMany([
+    { name: "Demo User", email: "user@example.com", phone: "9876543210", passwordHash: userPassword, role: "USER", status: "ACTIVE" },
+    { name: "Demo Vendor", email: "vendor@example.com", phone: "9876543211", passwordHash: vendorPassword, role: "VENDOR", status: "ACTIVE" },
+    { name: "Demo Admin", email: "admin@example.com", phone: "9876543212", passwordHash: adminPassword, role: "ADMIN", status: "ACTIVE" },
+    { name: "Pending Vendor", email: "pending@example.com", phone: "9876543213", passwordHash: pendingPassword, role: "VENDOR", status: "ACTIVE" }
+  ]);
+
+  const vendorUser = users.find(u => u.email === "vendor@example.com");
+  const pendingUser = users.find(u => u.email === "pending@example.com");
+  const normalUser = users.find(u => u.email === "user@example.com");
+
+  await Vendor.insertMany([
+    {
+      userId: vendorUser._id,
+      storeName: "Demo Electronics Store",
+      email: vendorUser.email,
+      phone: vendorUser.phone,
+      storeAddress: "Bengaluru, Karnataka",
+      status: "VERIFIED",
+      verifiedAt: new Date()
+    },
+    {
+      userId: pendingUser._id,
+      storeName: "Pending Store",
+      email: pendingUser.email,
+      phone: pendingUser.phone,
+      storeAddress: "Hubballi, Karnataka",
+      status: "APPLIED"
+    }
+  ]);
+
+  await Address.create({
+    userId: normalUser._id,
+    type: "Home",
+    addressLine: "123 Demo Street",
+    city: "Bengaluru",
+    state: "Karnataka",
+    pincode: "560001",
+    isDefault: true
+  });
+
+  await Product.insertMany([
+    {
+      vendorId: vendorUser._id,
+      name: "Sony WH-1000XM5",
+      brand: "Sony",
+      category: "AUDIO",
+      price: 29999,
+      stock: 25,
+      rating: 4.7,
+      description: "Premium wireless noise-cancelling headphones.",
+      imageUrl: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=800"
+    },
+    {
+      vendorId: vendorUser._id,
+      name: "Sony Wireless Earbuds",
+      brand: "Sony",
+      category: "AUDIO",
+      price: 8999,
+      stock: 40,
+      rating: 4.4,
+      description: "Compact true wireless earbuds with rich sound.",
+      imageUrl: "https://images.unsplash.com/photo-1590658268037-6bf12165a8df?w=800"
+    },
+    {
+      vendorId: vendorUser._id,
+      name: "Mechanical Keyboard",
+      brand: "Logitech",
+      category: "ACCESSORIES",
+      price: 4999,
+      stock: 18,
+      rating: 4.5,
+      description: "Mechanical keyboard for work and gaming.",
+      imageUrl: "https://images.unsplash.com/photo-1587829741301-dc798b83add3?w=800"
+    },
+    {
+      vendorId: vendorUser._id,
+      name: "4K Smart TV",
+      brand: "Samsung",
+      category: "TV",
+      price: 42999,
+      stock: 8,
+      rating: 4.6,
+      description: "4K smart television with streaming apps.",
+      imageUrl: "https://images.unsplash.com/photo-1593359677879-a4bb92f829d1?w=800"
+    }
+  ]);
+
+  console.log("Seed completed.");
+  console.log("User: user@example.com / user123");
+  console.log("Vendor: vendor@example.com / vendor123");
+  console.log("Admin: admin@example.com / admin123");
+  console.log("Pending vendor: pending@example.com / vendor123");
+
+  await mongoose.disconnect();
+}
+
+run().catch(async err => {
+  console.error(err);
+  await mongoose.disconnect();
+  process.exit(1);
+});
+
+===== server.js =====
+require("dotenv").config();
+const app = require("./app");
+const connectDB = require("./config/db");
+
+const PORT = process.env.PORT || 5000;
+
+(async () => {
+  try {
+    await connectDB();
+    app.listen(PORT, () => console.log(`ShopSphere API running on http://localhost:${PORT}`));
+  } catch (error) {
+    console.error("Startup failed:", error);
+    process.exit(1);
+  }
+})();
+
+===== apiResponse.js =====
+function ok(res, data, message = "OK", status = 200) {
+  return res.status(status).json({ success: true, message, data });
+}
+
+function fail(res, message, status = 400, details) {
+  return res.status(status).json({
+    success: false,
+    message,
+    ...(details ? { details } : {})
+  });
+}
+
+module.exports = { ok, fail };
+
+===== asyncHandler.js =====
+module.exports = function asyncHandler(fn) {
+  return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+};
+
+===== query.js =====
+function pagination(req) {
+  const page = Math.max(parseInt(req.query.page || "1", 10), 1);
+  const limit = Math.min(Math.max(parseInt(req.query.limit || "9", 10), 1), 100);
+  return { page, limit, skip: (page - 1) * limit };
+}
+
+function buildProductFilter(query) {
+  const filter = {};
+
+  if (query.q) {
+    const escaped = query.q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    filter.$or = [
+      { name: { $regex: escaped, $options: "i" } },
+      { brand: { $regex: escaped, $options: "i" } },
+      { description: { $regex: escaped, $options: "i" } }
+    ];
+  }
+
+  if (query.brand) filter.brand = query.brand;
+  if (query.category) filter.category = query.category;
+
+  if (query.minPrice !== undefined || query.maxPrice !== undefined) {
+    filter.price = {};
+    if (query.minPrice !== undefined) filter.price.$gte = Number(query.minPrice);
+    if (query.maxPrice !== undefined) filter.price.$lte = Number(query.maxPrice);
+  }
+
+  if (query.rating) filter.rating = { $gte: Number(query.rating) };
+  if (query.stock === "in") filter.stock = { $gt: 0 };
+  if (query.stock === "out") filter.stock = 0;
+  if (query.vendorId) filter.vendorId = query.vendorId;
+
+  return filter;
+}
+
+function productSort(value) {
+  if (value === "low") return { price: 1 };
+  if (value === "high") return { price: -1 };
+  if (value === "rating") return { rating: -1 };
+  if (value === "newest") return { createdAt: -1 };
+  return { createdAt: -1 };
+}
+
+module.exports = { pagination, buildProductFilter, productSort };
+
+===== status.js =====
+const ORDER_STATUSES = [
+  "PLACED",
+  "CONFIRMED",
+  "PACKED",
+  "DISPATCHED",
+  "OUT_FOR_DELIVERY",
+  "DELIVERED",
+  "CANCELLED",
+  "RETURNED"
+];
+
+const VENDOR_NEXT_STATUS = {
+  PLACED: ["CONFIRMED"],
+  CONFIRMED: ["PACKED"],
+  PACKED: ["DISPATCHED"],
+  DISPATCHED: ["OUT_FOR_DELIVERY"],
+  OUT_FOR_DELIVERY: ["DELIVERED"],
+  DELIVERED: [],
+  CANCELLED: [],
+  RETURNED: []
+};
+
+const ISSUE_STATUSES = ["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"];
+const ISSUE_PRIORITIES = ["LOW", "MEDIUM", "HIGH", "URGENT"];
+
+module.exports = {
+  ORDER_STATUSES,
+  VENDOR_NEXT_STATUS,
+  ISSUE_STATUSES,
+  ISSUE_PRIORITIES
+};
+
+===== auth.js =====
+const { z } = require("zod");
+
+const registerSchema = z.object({
+  name: z.string().min(2),
+  email: z.string().email(),
+  phone: z.string().optional(),
+  password: z.string().min(6)
+});
+
+const vendorRegisterSchema = z.object({
+  ownerName: z.string().min(2),
+  storeName: z.string().min(2),
+  email: z.string().email(),
+  phone: z.string().optional(),
+  storeAddress: z.string().min(5),
+  password: z.string().min(6)
+});
+
+const loginSchema = z.object({
+  email: z.string().email(),
+  password: z.string().min(1)
+});
+
+module.exports = { registerSchema, vendorRegisterSchema, loginSchema };
+
+===== issue.js =====
+const { z } = require("zod");
+
+const createIssueSchema = z.object({
+  subject: z.string().min(2),
+  description: z.string().min(2),
+  orderId: z.string().optional().nullable(),
+  productId: z.string().optional().nullable(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).default("MEDIUM")
+});
+
+const updateIssueSchema = z.object({
+  status: z.enum(["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"]).optional(),
+  assignedTo: z.string().nullable().optional(),
+  response: z.string().max(2000).optional(),
+  priority: z.enum(["LOW", "MEDIUM", "HIGH", "URGENT"]).optional()
+});
+
+module.exports = { createIssueSchema, updateIssueSchema };
+
+===== order.js =====
+const { z } = require("zod");
+
+const createOrderSchema = z.object({
+  addressId: z.string().min(1)
+});
+
+const statusSchema = z.object({
+  status: z.enum(["PLACED", "CONFIRMED", "PACKED", "DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "RETURNED"]),
+  remarks: z.string().max(500).optional()
+});
+
+module.exports = { createOrderSchema, statusSchema };
+
+===== product.js =====
+const { z } = require("zod");
+
+const categories = ["ELECTRONICS", "MOBILE", "LAPTOP", "AUDIO", "TV", "HOME_APPLIANCES", "ACCESSORIES", "OTHER"];
+
+const productSchema = z.object({
+  name: z.string().min(2),
+  description: z.string().min(2),
+  brand: z.string().min(1),
+  category: z.enum(categories),
+  price: z.coerce.number().min(0),
+  stock: z.coerce.number().int().min(0),
+  imageUrl: z.string().url().optional().or(z.literal(""))
+});
+
+module.exports = { productSchema };
+
