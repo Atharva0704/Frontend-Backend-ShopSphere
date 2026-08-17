@@ -10,7 +10,7 @@ export default function ProductDetails() {
 
   const { products, vendors, reviews, orders, addToCart, user } = useApp();
 
-  const p = products.find((x) => x.id === id);
+  const p = products.find((x) => String(x.id) === String(id));
   const [qty, setQty] = useState(1);
 
   if (!p) {
@@ -25,11 +25,20 @@ export default function ProductDetails() {
 
   const mine = reviews.filter((r) => r.productId === p.id);
 
-  const can =
-    user?.role === "USER" &&
-    orders.some(
-      (o) => o.userId === user.id && o.items.some((i) => i.productId === p.id),
-    );
+  const purchased = orders.some(
+    (o) =>
+      String(o.userId) === String(user.id) &&
+      o.status === "DELIVERED" &&
+      o.items.some((i) => String(i.productId) === String(p.id)),
+  );
+
+  const myReview = reviews.find(
+    (r) =>
+      String(r.productId) === String(p.id) &&
+      String(r.userId) === String(user.id),
+  );
+
+  const canReview = user?.role === "USER" && purchased;
 
   return (
     <div className="container py-4">
@@ -53,7 +62,15 @@ export default function ProductDetails() {
 
           <h1>{p.name}</h1>
 
-          <span className="badge text-bg-warning">★ {p.rating}</span>
+          <div className="d-flex align-items-center gap-2">
+            <span className="badge text-bg-warning">
+              ★ {Number(p.rating || 0).toFixed(1)}
+            </span>
+
+            <span className="text-muted">
+              {p.reviewCount || 0} {p.reviewCount === 1 ? "review" : "reviews"}
+            </span>
+          </div>
 
           <h3 className="mt-3">₹{p.price.toLocaleString("en-IN")}</h3>
 
@@ -127,7 +144,9 @@ export default function ProductDetails() {
           </div>
         ))}
 
-        {can && <ReviewForm productId={p.id} />}
+        {canReview && !myReview && <ReviewForm productId={p.id} />}
+
+        {myReview && <ReviewForm productId={p.id} existingReview={myReview} />}
       </section>
     </div>
   );

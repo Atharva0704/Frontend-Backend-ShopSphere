@@ -1,49 +1,2426 @@
-===== client.js =====
-const API_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000/api").replace(/\/$/, "");
+===== App.jsx =====
+import { Routes, Route, Navigate } from "react-router-dom";
 
-async function request(path, options = {}) {
-  const token = localStorage.getItem("shopsphereToken");
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+import Navbar from "./components/common/Navbar";
+import ProtectedRoute from "./components/common/ProtectedRoute";
 
-  if (token) headers.Authorization = `Bearer ${token}`;
+import Home from "./pages/Home";
+import Login from "./pages/Login";
+import Register from "./pages/Register";
+import VendorRegister from "./pages/VendorRegister";
+import Products from "./pages/Products";
+import ProductDetails from "./pages/ProductDetails";
+import Cart from "./pages/Cart";
+import Orders from "./pages/Orders";
+import OrderDetails from "./pages/OrderDetails";
+import Profile from "./pages/Profile";
+import Addresses from "./pages/Addresses";
+import Reviews from "./pages/Reviews";
+import Issues from "./pages/Issues";
 
-  const response = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-  });
+// Vendor pages
+import VendorDashboard from "./pages/vendor/VendorDashboard";
+import VendorProducts from "./pages/vendor/VendorProducts";
+import VendorProductEdit from "./pages/vendor/VendorProductEdit";
+import VendorOrders from "./pages/vendor/VendorOrders";
+import VendorIssues from "./pages/vendor/VendorIssues";
+import VendorProfile from "./pages/vendor/VendorProfile";
 
-  const body = await response.json().catch(() => ({}));
+// Admin pages
+import AdminDashboard from "./pages/admin/AdminDashboard";
+import AdminVendors from "./pages/admin/AdminVendors";
+import AdminUsers from "./pages/admin/AdminUsers";
+import AdminOrders from "./pages/admin/AdminOrders";
+import AdminReviews from "./pages/admin/AdminReviews";
+import AdminIssues from "./pages/admin/AdminIssues";
 
-  if (!response.ok) {
-    const error = new Error(body.message || `Request failed with status ${response.status}`);
-    error.status = response.status;
-    error.details = body.details;
-    throw error;
-  }
+export default function App() {
+  return (
+    <>
+      <Navbar />
 
-  return body.data;
+      <Routes>
+        {/* Public Routes */}
+        <Route path="/" element={<Home />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
+        <Route path="/vendor/register" element={<VendorRegister />} />
+
+        <Route path="/products" element={<Products />} />
+        <Route path="/products/:id" element={<ProductDetails />} />
+
+        {/* User Routes */}
+        <Route element={<ProtectedRoute roles={["USER"]} />}>
+          <Route path="/user/home" element={<Home />} />
+
+          <Route path="/cart" element={<Cart />} />
+
+          <Route path="/orders" element={<Orders />} />
+          <Route path="/orders/:id" element={<OrderDetails />} />
+
+          <Route path="/profile" element={<Profile />} />
+          <Route path="/profile/addresses" element={<Addresses />} />
+          <Route path="/profile/reviews" element={<Reviews />} />
+          <Route path="/profile/issues" element={<Issues />} />
+
+          <Route path="/issues" element={<Issues />} />
+        </Route>
+
+        {/* Vendor Routes */}
+        <Route element={<ProtectedRoute roles={["VENDOR"]} />}>
+          <Route path="/vendor/dashboard" element={<VendorDashboard />} />
+
+          <Route path="/vendor/products" element={<VendorProducts />} />
+          <Route
+            path="/vendor/products/create"
+            element={<VendorProductEdit />}
+          />
+          <Route
+            path="/vendor/products/:productId/edit"
+            element={<VendorProductEdit />}
+          />
+
+          <Route path="/vendor/orders" element={<VendorOrders />} />
+
+          <Route path="/vendor/issues" element={<VendorIssues />} />
+
+          <Route path="/vendor/profile" element={<VendorProfile />} />
+        </Route>
+
+        {/* Admin Routes */}
+        <Route element={<ProtectedRoute roles={["ADMIN"]} />}>
+          <Route path="/admin/dashboard" element={<AdminDashboard />} />
+
+          <Route path="/admin/vendors" element={<AdminVendors />} />
+          <Route path="/admin/users" element={<AdminUsers />} />
+          <Route path="/admin/orders" element={<AdminOrders />} />
+          <Route path="/admin/reviews" element={<AdminReviews />} />
+          <Route path="/admin/issues" element={<AdminIssues />} />
+        </Route>
+
+        {/* Catch-all Route */}
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </>
+  );
+}
+===== Navbar.jsx =====
+import {Link,useNavigate} from "react-router-dom";import {useApp} from "../../context/AppContext";export default function Navbar(){const {user,logout,cartItems}=useApp(),navigate=useNavigate();return <nav className="navbar navbar-expand-lg bg-dark navbar-dark sticky-top"><div className="container"><Link className="navbar-brand fw-bold" to="/">ShopSphere</Link><button className="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#nav"><span className="navbar-toggler-icon"/></button><div className="collapse navbar-collapse" id="nav"><ul className="navbar-nav me-auto"><li className="nav-item"><Link className="nav-link" to="/products">Products</Link></li>{user?.role==="USER"&&<><li className="nav-item"><Link className="nav-link" to="/orders">Orders</Link></li><li className="nav-item"><Link className="nav-link" to="/issues">Issues</Link></li></>}{user?.role==="VENDOR"&&<li className="nav-item"><Link className="nav-link" to="/vendor/dashboard">Vendor</Link></li>}{user?.role==="ADMIN"&&<li className="nav-item"><Link className="nav-link" to="/admin/dashboard">Admin</Link></li>}</ul><div className="d-flex gap-2 align-items-center">{user?.role==="USER"&&<Link className="btn btn-outline-light" to="/cart">Cart ({cartItems.length})</Link>}{user?<><Link className="btn btn-light" to="/profile">{user.name}</Link><button className="btn btn-outline-light" onClick={()=>{logout();navigate("/")}}>Logout</button></>:<><Link className="btn btn-outline-light" to="/vendor/register">Become a Vendor</Link><Link className="btn btn-primary" to="/login">Login</Link></>}</div></div></div></nav>}
+
+===== PortalLayout.jsx =====
+import RoleSidebar from "./RoleSidebar";export default function PortalLayout({type,children}){return <div className="container-fluid"><div className="row"><RoleSidebar type={type}/><main className="col-md-9 col-lg-10 portal-content">{children}</main></div></div>}
+
+===== ProtectedRoute.jsx =====
+import {Navigate,Outlet} from "react-router-dom";import {useApp} from "../../context/AppContext";export default function ProtectedRoute({roles}){const {user}=useApp();if(!user)return <Navigate to="/login" replace/>;if(roles&&!roles.includes(user.role))return <Navigate to="/" replace/>;return <Outlet/>}
+
+===== RoleSidebar.jsx =====
+import {NavLink} from "react-router-dom";export default function RoleSidebar({type}){const vendor=[["/vendor/dashboard","Dashboard","speedometer2"],["/vendor/products","Products","box-seam"],["/vendor/orders","Orders","receipt"],["/vendor/issues","Issues","chat-left-text"],["/vendor/profile","Profile","person"]],admin=[["/admin/dashboard","Dashboard","speedometer2"],["/admin/vendors","Vendors","shop"],["/admin/users","Users","people"],["/admin/orders","Orders","receipt"],["/admin/reviews","Reviews","star"],["/admin/issues","Issues","chat-left-text"]];return <aside className="col-md-3 col-lg-2 bg-white border-end sidebar p-3"><h6 className="text-uppercase text-muted mb-3">{type} portal</h6><div className="nav nav-pills flex-column gap-1">{(type==="vendor"?vendor:admin).map(([to,label,icon])=><NavLink key={to} to={to} className={({isActive})=>`nav-link ${isActive?"active":"text-dark"}`}><i className={`bi bi-${icon} me-2`}/>{label}</NavLink>)}</div></aside>}
+
+===== OrderTracking.jsx =====
+const labels={PLACED:"Order Placed",CONFIRMED:"Confirmed",PACKED:"Packed",DISPATCHED:"Dispatched",OUT_FOR_DELIVERY:"Out for Delivery",DELIVERED:"Delivered",CANCELLED:"Cancelled",RETURNED:"Returned"};export default function OrderTracking({item}){return <div className="timeline">{(item?.tracking||[]).map((e,i)=><div className="timeline-item active" key={i}><div className="fw-semibold">{labels[e.status]||e.status}</div><div className="small text-muted">{e.date}</div><div className="small">{e.remarks}</div></div>)}</div>}
+
+===== ProductCard.jsx =====
+import { Link } from "react-router-dom";
+import { useState } from "react";
+import { useApp } from "../../context/AppContext";
+
+export default function ProductCard({ product }) {
+  const { addToCart, user } = useApp();
+  const [error, setError] = useState("");
+
+  const add = async () => {
+    try {
+      setError("");
+      await addToCart(product);
+    } catch (e) {
+      setError(e.message);
+    }
+  };
+
+  return (
+    <div className="card h-100 card-hover">
+      <img
+        src={product.image}
+        className="card-img-top product-img"
+        alt={product.name}
+      />
+
+      <div className="card-body d-flex flex-column">
+        <small className="text-muted">
+          {product.brand} · {product.category}
+        </small>
+
+        <h5 className="mt-1">{product.name}</h5>
+
+        <p className="small text-muted flex-grow-1">{product.description}</p>
+
+        <div className="d-flex justify-content-between">
+          <strong>₹{product.price.toLocaleString("en-IN")}</strong>
+          <div className="text-end">
+            <span className="badge text-bg-warning">
+              ★ {Number(product.rating || 0).toFixed(1)}
+            </span>
+
+            <div className="small text-muted">
+              {product.reviewCount || 0} reviews
+            </div>
+          </div>
+        </div>
+
+        <small className={product.stock ? "text-success" : "text-danger"}>
+          {product.stock ? `In stock (${product.stock})` : "Out of stock"}
+        </small>
+
+        {error && <small className="text-danger mt-1">{error}</small>}
+
+        <div className="d-flex gap-2 mt-2">
+          <Link
+            className="btn btn-outline-primary flex-grow-1"
+            to={`/products/${product.id}`}
+          >
+            View
+          </Link>
+
+          {user?.role === "USER" && (
+            <button
+              className="btn btn-primary"
+              disabled={!product.stock}
+              onClick={add}
+            >
+              Add
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
-export const api = {
-  get: (path) => request(path),
-  post: (path, data) => request(path, { method: "POST", body: JSON.stringify(data) }),
-  put: (path, data) => request(path, { method: "PUT", body: JSON.stringify(data) }),
-  patch: (path, data) => request(path, { method: "PATCH", body: JSON.stringify(data) }),
-  delete: (path) => request(path, { method: "DELETE" }),
+===== ProductQA.jsx =====
+export default function ProductQA(){return <div className="card bg-light border-0 mt-3"><div className="card-body"><h5><i className="bi bi-stars me-2"/>Product Q&A</h5><input className="form-control mb-2" placeholder="Ask something about this product..."/><button className="btn btn-primary">Ask AI</button><div className="small text-muted mt-2">RAG-powered Q&A placeholder; connect the backend later.</div></div></div>}
+
+===== ReviewForm.jsx =====
+import { useState } from "react";
+import { useApp } from "../../context/AppContext";
+
+export default function ReviewForm({
+  productId,
+  existingReview = null,
+  onDone,
+}) {
+  const {
+    addReview,
+    updateReview,
+    deleteReview,
+  } = useApp();
+
+  const [rating, setRating] = useState(
+    existingReview?.rating || 5
+  );
+
+  const [review, setReview] = useState(
+    existingReview?.review || ""
+  );
+
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const editing = Boolean(existingReview);
+
+  const submit = async (e) => {
+    e.preventDefault();
+
+    setMsg("");
+
+    if (!review.trim()) {
+      setMsg("Please enter a review.");
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      if (editing) {
+        await updateReview(
+          existingReview.id,
+          {
+            rating,
+            review: review.trim(),
+          }
+        );
+
+        setMsg("Review updated successfully.");
+      } else {
+        await addReview(
+          productId,
+          rating,
+          review.trim()
+        );
+
+        setReview("");
+        setRating(5);
+        setMsg("Review submitted successfully.");
+      }
+
+      if (onDone) onDone();
+    } catch (error) {
+      setMsg(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!existingReview) return;
+
+    setBusy(true);
+    setMsg("");
+
+    try {
+      await deleteReview(existingReview.id);
+      setMsg("Review deleted.");
+      if (onDone) onDone();
+    } catch (error) {
+      setMsg(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="card mt-3">
+      <div className="card-body">
+        <h5>
+          {editing ? "Edit Your Review" : "Write a Review"}
+        </h5>
+
+        {msg && (
+          <div className="alert alert-info py-2">
+            {msg}
+          </div>
+        )}
+
+        <form onSubmit={submit}>
+          <label className="form-label">
+            Rating
+          </label>
+
+          <select
+            className="form-select mb-2"
+            value={rating}
+            onChange={(e) =>
+              setRating(Number(e.target.value))
+            }
+          >
+            {[5, 4, 3, 2, 1].map((x) => (
+              <option key={x} value={x}>
+                {x} ★
+              </option>
+            ))}
+          </select>
+
+          <label className="form-label">
+            Review
+          </label>
+
+          <textarea
+            className="form-control mb-2"
+            rows="4"
+            maxLength={2000}
+            value={review}
+            onChange={(e) =>
+              setReview(e.target.value)
+            }
+            placeholder="Share your experience..."
+            required
+          />
+
+          <div className="small text-muted mb-2">
+            {review.length}/2000
+          </div>
+
+          <div className="d-flex gap-2">
+            <button
+              className="btn btn-primary"
+              disabled={busy}
+            >
+              {busy
+                ? "Saving..."
+                : editing
+                ? "Update Review"
+                : "Submit Review"}
+            </button>
+
+            {editing && (
+              <button
+                type="button"
+                className="btn btn-outline-danger"
+                disabled={busy}
+                onClick={remove}
+              >
+                Delete
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+===== AppContext.jsx =====
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { api } from "../api/client";
+
+const C = createContext(null);
+
+const normalizeProduct = (p) => ({
+  ...p,
+  id: p._id || p.id,
+  image: p.imageUrl || p.image || "",
+});
+
+const normalizeUser = (u) => ({
+  ...u,
+  id: u._id || u.id,
+});
+
+const normalizeVendor = (v) => ({
+  ...v,
+  id: v._id || v.id,
+  userId: v.userId?._id || v.userId,
+});
+
+const normalizeAddress = (a) => ({
+  ...a,
+  id: a._id || a.id,
+});
+
+const normalizeReview = (r) => ({
+  ...r,
+  id: r._id || r.id,
+  productId: r.productId?._id || r.productId,
+  userId: r.userId?._id || r.userId,
+  user: r.userId?.name
+    ? {
+        id: r.userId._id,
+        name: r.userId.name,
+      }
+    : null,
+});
+
+const normalizeOrder = (o) => ({
+  ...o,
+  id: o._id || o.id,
+  userId: o.userId?._id || o.userId,
+  addressId: o.addressId?._id || o.addressId,
+  items: (o.items || []).map((i) => ({
+    ...i,
+    id: i._id || i.id,
+    orderId: i.orderId?._id || i.orderId,
+    productId: i.productId?._id || i.productId,
+    vendorId: i.vendorId?._id || i.vendorId,
+    tracking: i.tracking || [],
+  })),
+});
+
+const normalizeIssue = (i) => ({
+  ...i,
+  id: i._id || i.id,
+  userId: i.userId?._id || i.userId,
+  assignedTo: i.assignedTo?._id || i.assignedTo || null,
+  orderId: i.orderId?._id || i.orderId || null,
+  productId: i.productId?._id || i.productId || null,
+});
+
+export function AppProvider({ children }) {
+  const [user, setUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("shopsphereUser") || "null");
+    } catch {
+      return null;
+    }
+  });
+
+  const [token, setToken] = useState(() =>
+    localStorage.getItem("shopsphereToken"),
+  );
+  const [products, setProducts] = useState([]);
+  const [cartItems, setCartItems] = useState([]);
+  const [cartTotal, setCartTotal] = useState(0);
+  const [orders, setOrders] = useState([]);
+  const [addresses, setAddresses] = useState([]);
+  const [reviews, setReviews] = useState([]);
+  const [issues, setIssues] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [vendors, setVendors] = useState([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (user) localStorage.setItem("shopsphereUser", JSON.stringify(user));
+    else localStorage.removeItem("shopsphereUser");
+  }, [user]);
+
+  useEffect(() => {
+    if (token) localStorage.setItem("shopsphereToken", token);
+    else localStorage.removeItem("shopsphereToken");
+  }, [token]);
+
+  const loadProducts = useCallback(async () => {
+    const data = await api.get("/products?limit=100");
+    setProducts((data.items || []).map(normalizeProduct));
+    return data;
+  }, []);
+
+  const loadCart = useCallback(async () => {
+    if (!user || user.role !== "USER") {
+      setCartItems([]);
+      setCartTotal(0);
+      return;
+    }
+    const data = await api.get("/cart");
+    const items = (data.items || []).map((i) => ({
+      ...i,
+      id: i.id || i._id,
+      productId: i.productId?._id || i.productId,
+      product: normalizeProduct(i.product || {}),
+    }));
+    setCartItems(items);
+    setCartTotal(data.total || 0);
+  }, [user]);
+
+  const loadUserData = useCallback(async () => {
+    if (!user) return;
+
+    if (user.role === "USER") {
+      const [addressData, orderData, issueData] = await Promise.all([
+        api.get("/addresses"),
+        api.get("/orders"),
+        api.get("/issues"),
+      ]);
+
+      setAddresses((addressData || []).map(normalizeAddress));
+
+      setOrders((orderData || []).map(normalizeOrder));
+
+      setIssues((issueData || []).map(normalizeIssue));
+
+      await Promise.all([loadCart(), loadReviews()]);
+    }
+
+    if (user.role === "VENDOR") {
+      const [vendorData, orderData, issueData] = await Promise.all([
+        api.get("/vendor/profile"),
+        api.get("/orders/vendor/list"),
+        api.get("/issues"),
+      ]);
+
+      setVendors([normalizeVendor(vendorData)]);
+      setOrders((orderData || []).map(normalizeOrder));
+      setIssues((issueData || []).map(normalizeIssue));
+    }
+
+    if (user.role === "ADMIN") {
+      const [vendorData, userData, orderData, issueData] = await Promise.all([
+        api.get("/admin/vendors"),
+        api.get("/admin/users"),
+        api.get("/orders/admin/list"),
+        api.get("/admin/issues"),
+      ]);
+
+      setVendors((vendorData || []).map(normalizeVendor));
+
+      setUsers((userData || []).map(normalizeUser));
+
+      setOrders((orderData || []).map(normalizeOrder));
+
+      setIssues((issueData || []).map(normalizeIssue));
+
+      await loadReviews();
+    }
+  }, [user, loadCart]);
+
+  useEffect(() => {
+    let active = true;
+
+    (async () => {
+      try {
+        await loadProducts();
+
+        if (token) {
+          const me = await api.get("/auth/me");
+          if (active) setUser(normalizeUser(me));
+        }
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) {
+          setToken(null);
+          setUser(null);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [token, loadProducts]);
+
+  useEffect(() => {
+    if (!loading && user) {
+      loadUserData().catch(console.error);
+    }
+  }, [loading, user, loadUserData]);
+
+  const login = async (email, password) => {
+    try {
+      const data = await api.post("/auth/login", { email, password });
+      const nextUser = normalizeUser(data.user);
+      setToken(data.token);
+      setUser(nextUser);
+      await loadProducts();
+      return { ok: true, user: nextUser };
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
+  };
+
+  const logout = () => {
+    setUser(null);
+    setToken(null);
+    setCartItems([]);
+    setCartTotal(0);
+    setAddresses([]);
+    setOrders([]);
+    setIssues([]);
+    setReviews([]);
+    setUsers([]);
+    setVendors([]);
+  };
+
+  const registerUser = async (data) => {
+    try {
+      await api.post("/auth/register", data);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
+  };
+
+  const registerVendor = async (data) => {
+    try {
+      await api.post("/auth/vendor/register", data);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, message: error.message };
+    }
+  };
+
+  const addToCart = async (product, quantity = 1) => {
+    if (!user || user.role !== "USER" || !product?.stock) return;
+    try {
+      await api.post("/cart/items", {
+        productId: product.id,
+        quantity,
+      });
+      await loadCart();
+    } catch (error) {
+      throw error;
+    }
+  };
+
+  const removeFromCart = async (id) => {
+    const item = cartItems.find((x) => x.productId === id);
+    if (!item) return;
+    await api.delete(`/cart/items/${item.id}`);
+    await loadCart();
+  };
+
+  const updateCartQty = async (id, quantity) => {
+    const item = cartItems.find((x) => x.productId === id);
+    if (!item) return;
+
+    if (quantity <= 0) {
+      await removeFromCart(id);
+      return;
+    }
+
+    await api.patch(`/cart/items/${item.id}`, { quantity });
+    await loadCart();
+  };
+
+  const placeOrder = async (addressId) => {
+    const data = await api.post("/orders", { addressId });
+    const order = normalizeOrder(data);
+    await Promise.all([loadCart(), loadProducts()]);
+    setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
+    return order;
+  };
+
+  const loadOrder = async (id) => {
+    const data = await api.get(`/orders/${id}`);
+    return normalizeOrder(data);
+  };
+
+  const updateVendorOrderStatus = async (orderId, itemId, status) => {
+    const data = await api.patch(
+      `/orders/vendor/${orderId}/items/${itemId}/status`,
+      { status },
+    );
+    const updated = data;
+
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id !== orderId
+          ? o
+          : {
+              ...o,
+              items: o.items.map((i) =>
+                i.id === itemId
+                  ? { ...i, ...updated, id: itemId, vendorStatus: status }
+                  : i,
+              ),
+            },
+      ),
+    );
+
+    const refreshed = await api.get("/orders/vendor/list");
+    setOrders((refreshed || []).map(normalizeOrder));
+  };
+
+  const updateAdminOrderStatus = async (orderId, itemId, status) => {
+    const data = await api.patch(
+      `/orders/admin/${orderId}/items/${itemId}/status`,
+      { status },
+    );
+
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id !== orderId
+          ? o
+          : {
+              ...o,
+              items: o.items.map((i) =>
+                i.id === itemId
+                  ? { ...i, ...data, id: itemId, vendorStatus: status }
+                  : i,
+              ),
+            },
+      ),
+    );
+
+    const refreshed = await api.get("/orders/admin/list");
+    setOrders((refreshed || []).map(normalizeOrder));
+  };
+
+  const addIssue = async (data) => {
+    const created = await api.post("/issues", data);
+    const issue = normalizeIssue(created);
+    setIssues((prev) => [issue, ...prev]);
+    return issue;
+  };
+
+  const updateIssue = async (id, data) => {
+    const updated = await api.patch(`/issues/${id}`, data);
+    const issue = normalizeIssue(updated);
+    setIssues((prev) => prev.map((x) => (x.id === id ? issue : x)));
+    return issue;
+  };
+
+  const addProduct = async (data) => {
+    const created = await api.post("/products", {
+      ...data,
+      imageUrl: data.image || data.imageUrl || "",
+    });
+    const product = normalizeProduct(created);
+    setProducts((prev) => [product, ...prev]);
+    return product;
+  };
+
+  const updateProduct = async (id, data) => {
+    const updated = await api.put(`/products/${id}`, {
+      ...data,
+      imageUrl: data.image || data.imageUrl || "",
+    });
+    const product = normalizeProduct(updated);
+    setProducts((prev) => prev.map((p) => (p.id === id ? product : p)));
+    return product;
+  };
+
+  const deleteProduct = async (id) => {
+    await api.delete(`/products/${id}`);
+    setProducts((prev) => prev.filter((p) => p.id !== id));
+  };
+
+  const addAddress = async (data) => {
+    const created = await api.post("/addresses", data);
+    setAddresses((prev) => [normalizeAddress(created), ...prev]);
+  };
+
+  const updateAddress = async (id, data) => {
+    const updated = await api.put(`/addresses/${id}`, data);
+    const address = normalizeAddress(updated);
+    setAddresses((prev) => prev.map((a) => (a.id === id ? address : a)));
+  };
+
+  const deleteAddress = async (id) => {
+    await api.delete(`/addresses/${id}`);
+    await loadUserData();
+  };
+
+  const setDefaultAddress = async (id) => {
+    const updated = await api.patch(`/addresses/${id}/default`, {});
+    const address = normalizeAddress(updated);
+    setAddresses((prev) =>
+      prev.map((a) =>
+        a.userId === user.id ? { ...a, isDefault: a.id === address.id } : a,
+      ),
+    );
+  };
+
+  const addReview = async (productId, rating, review) => {
+    const created = await api.post(`/reviews/product/${productId}`, {
+      rating: Number(rating),
+      review: review.trim(),
+    });
+
+    const normalized = normalizeReview(created);
+
+    setReviews((prev) => [
+      normalized,
+      ...prev.filter(
+        (r) =>
+          !(
+            String(r.productId) === String(productId) &&
+            String(r.userId) === String(user.id)
+          ),
+      ),
+    ]);
+
+    await loadProducts();
+
+    return normalized;
+  };
+  const updateReview = async (id, data) => {
+    const updated = await api.put(`/reviews/${id}`, data);
+
+    const review = normalizeReview(updated);
+
+    setReviews((prev) =>
+      prev.map((r) => (String(r.id) === String(id) ? review : r)),
+    );
+
+    await loadProducts();
+
+    return review;
+  };
+
+  const loadProductReviews = useCallback(async (productId) => {
+    const data = await api.get(`/reviews/product/${productId}`);
+
+    const normalized = (data || []).map(normalizeReview);
+
+    setReviews((prev) => [
+      ...prev.filter((r) => String(r.productId) !== String(productId)),
+      ...normalized,
+    ]);
+
+    return normalized;
+  }, []);
+
+  const deleteReview = async (id) => {
+    await api.delete(`/reviews/${id}`);
+
+    setReviews((prev) => prev.filter((r) => String(r.id) !== String(id)));
+
+    await loadProducts();
+  };
+
+  const approveVendor = async (id) => {
+    const updated = await api.patch(`/admin/vendors/${id}/approve`, {});
+    const vendor = normalizeVendor(updated);
+    setVendors((prev) => prev.map((v) => (v.id === id ? vendor : v)));
+  };
+
+  const rejectVendor = async (id) => {
+    const updated = await api.patch(`/admin/vendors/${id}/reject`, {});
+    const vendor = normalizeVendor(updated);
+    setVendors((prev) => prev.map((v) => (v.id === id ? vendor : v)));
+  };
+
+  const deleteVendor = async (id) => {
+    await api.delete(`/admin/vendors/${id}`);
+    setVendors((prev) => prev.filter((v) => v.id !== id));
+  };
+
+  const updateUserStatus = async (id, status) => {
+    const updated = await api.patch(`/admin/users/${id}/status`, { status });
+    const next = normalizeUser(updated);
+    setUsers((prev) => prev.map((u) => (u.id === id ? next : u)));
+  };
+  const loadReviews = useCallback(async () => {
+    if (!products.length) return;
+
+    const results = await Promise.all(
+      products.map((p) => api.get(`/reviews/product/${p.id}`).catch(() => [])),
+    );
+
+    const allReviews = results.flat();
+
+    setReviews(allReviews.map(normalizeReview));
+  }, [products]);
+
+  const value = useMemo(
+    () => ({
+      user,
+      token,
+      loading,
+      users,
+      login,
+      logout,
+      registerUser,
+      registerVendor,
+      cartItems,
+      cartTotal,
+      addToCart,
+      removeFromCart,
+      updateCartQty,
+      orders,
+      placeOrder,
+      loadOrder,
+      updateVendorOrderStatus,
+      updateAdminOrderStatus,
+      products,
+      addProduct,
+      updateProduct,
+      deleteProduct,
+      issues,
+      addIssue,
+      updateIssue,
+      vendors,
+      approveVendor,
+      rejectVendor,
+      deleteVendor,
+      addresses,
+      addAddress,
+      updateAddress,
+      deleteAddress,
+      setDefaultAddress,
+      reviews,
+      addReview,
+      updateReview,
+      deleteReview,
+      loadProductReviews,
+      deleteReview,
+    }),
+    [
+      user,
+      token,
+      loading,
+      users,
+      cartItems,
+      cartTotal,
+      orders,
+      products,
+      issues,
+      vendors,
+      addresses,
+      reviews,
+    ],
+  );
+
+  return <C.Provider value={value}>{children}</C.Provider>;
+}
+
+export const useApp = () => useContext(C);
+
+===== main.jsx =====
+import React from "react";
+import ReactDOM from "react-dom/client";
+import { BrowserRouter } from "react-router-dom";
+import "bootstrap/dist/css/bootstrap.min.css";
+import "bootstrap-icons/font/bootstrap-icons.css";
+import "./styles.css";
+import App from "./App";
+import { AppProvider } from "./context/AppContext";
+ReactDOM.createRoot(document.getElementById("root")).render(
+  <React.StrictMode>
+    <BrowserRouter>
+      <AppProvider>
+        <App />
+      </AppProvider>
+    </BrowserRouter>
+  </React.StrictMode>,
+);
+
+===== Addresses.jsx =====
+import { useState } from "react";
+import { useApp } from "../context/AppContext";
+const empty = {
+  type: "Home",
+  addressLine: "",
+  city: "",
+  state: "",
+  pincode: "",
 };
+export default function Addresses() {
+  const {
+    user,
+    addresses,
+    addAddress,
+    updateAddress,
+    deleteAddress,
+    setDefaultAddress,
+  } = useApp();
+  const mine = addresses.filter((a) => a.userId === user.id);
+  const [f, setF] = useState(empty),
+    [edit, setEdit] = useState(null);
+  const submit = (e) => {
+    e.preventDefault();
+    edit ? updateAddress(edit, f) : addAddress(f);
+    setF(empty);
+    setEdit(null);
+  };
+  return (
+    <div className="container py-4">
+      <div className="row g-4">
+        <div className="col-lg-5">
+          <div className="card">
+            <div className="card-body">
+              <h5>{edit ? "Edit" : "Add"} Address</h5>
+              <form onSubmit={submit}>
+                <select
+                  className="form-select mb-2"
+                  value={f.type}
+                  onChange={(e) => setF({ ...f, type: e.target.value })}
+                >
+                  <option>Home</option>
+                  <option>Office</option>
+                  <option>Other</option>
+                </select>
+                {Object.keys(f)
+                  .filter((k) => k !== "type")
+                  .map((k) => (
+                    <input
+                      key={k}
+                      className="form-control mb-2"
+                      placeholder={k}
+                      required
+                      value={f[k]}
+                      onChange={(e) => setF({ ...f, [k]: e.target.value })}
+                    />
+                  ))}
+                <button className="btn btn-primary">
+                  {edit ? "Update" : "Add"}
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+        <div className="col-lg-7">
+          <h2>My Addresses</h2>
+          {mine.map((a) => (
+            <div className="card mb-2" key={a.id}>
+              <div className="card-body">
+                <div className="d-flex justify-content-between">
+                  <strong>{a.type}</strong>
+                  {a.isDefault && (
+                    <span className="badge text-bg-primary">Default</span>
+                  )}
+                </div>
+                <p>
+                  {a.addressLine}, {a.city}, {a.state} - {a.pincode}
+                </p>
+                <button
+                  className="btn btn-sm btn-outline-primary me-2"
+                  onClick={() => {
+                    setEdit(a.id);
+                    setF({
+                      type: a.type,
+                      addressLine: a.addressLine,
+                      city: a.city,
+                      state: a.state,
+                      pincode: a.pincode,
+                    });
+                  }}
+                >
+                  Edit
+                </button>
+                {!a.isDefault && (
+                  <button
+                    className="btn btn-sm btn-outline-success me-2"
+                    onClick={() => setDefaultAddress(a.id)}
+                  >
+                    Make Default
+                  </button>
+                )}
+                <button
+                  className="btn btn-sm btn-outline-danger"
+                  onClick={() => deleteAddress(a.id)}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
 
-export { API_URL };
+===== Cart.jsx =====
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+export default function Cart() {
+  const {
+      cartItems,
+      cartTotal,
+      updateCartQty,
+      removeFromCart,
+      addresses,
+      placeOrder,
+      user,
+    } = useApp(),
+    nav = useNavigate(),
+    mine = addresses.filter((a) => a.userId === user.id);
+  const [address, setAddress] = useState(
+    mine.find((a) => a.isDefault)?.id || mine[0]?.id || "",
+  );
+  if (!cartItems.length)
+    return (
+      <div className="container py-5 text-center">
+        <h2>Cart is empty</h2>
+        <Link to="/products" className="btn btn-primary">
+          Browse Products
+        </Link>
+      </div>
+    );
+  return (
+    <div className="container py-4">
+      <h2>Cart</h2>
+      <div className="row g-4">
+        <div className="col-lg-8">
+          {cartItems.map((i) => (
+            <div className="card mb-3" key={i.productId}>
+              <div className="card-body d-flex gap-3 align-items-center">
+                <img
+                  src={i.product.image}
+                  alt={i.product.name}
+                  style={{ width: 80, height: 70, objectFit: "cover" }}
+                />
+                <div className="flex-grow-1">
+                  <strong>{i.product.name}</strong>
+                  <div>₹{i.product.price.toLocaleString("en-IN")}</div>
+                </div>
+                <input
+                  type="number"
+                  min="1"
+                  max={i.product.stock}
+                  className="form-control"
+                  style={{ width: 90 }}
+                  value={i.quantity}
+                  onChange={(e) => updateCartQty(i.productId, +e.target.value)}
+                />
+                <strong>₹{i.subtotal.toLocaleString("en-IN")}</strong>
+                <button
+                  className="btn btn-outline-danger"
+                  onClick={() => removeFromCart(i.productId)}
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="col-lg-4">
+          <div className="card">
+            <div className="card-body">
+              <h5>Price Summary</h5>
+              <div className="d-flex justify-content-between">
+                <span>Total</span>
+                <strong>₹{cartTotal.toLocaleString("en-IN")}</strong>
+              </div>
+              <label className="form-label mt-3">Delivery address</label>
+              <select
+                className="form-select mb-3"
+                value={address}
+                onChange={(e) => setAddress(+e.target.value)}
+              >
+                {mine.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {a.type}: {a.addressLine}, {a.city}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="btn btn-success w-100"
+                disabled={!address}
+                onClick={() => {
+                  const o = placeOrder(address);
+                  if (o) nav(`/orders/${o.id}`);
+                }}
+              >
+                Place Dummy Order
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
 
-===== dummyData.js =====
-export const USERS=[{id:1,name:"Demo User",email:"user@example.com",phone:"9876543210",password:"user123",role:"USER",status:"ACTIVE"},{id:2,name:"Sony Store Owner",email:"vendor@example.com",phone:"9876543211",password:"vendor123",role:"VENDOR",status:"ACTIVE"},{id:3,name:"Admin",email:"admin@example.com",phone:"9876543212",password:"admin123",role:"ADMIN",status:"ACTIVE"},{id:4,name:"Pending Vendor",email:"pending@example.com",phone:"vendor123",password:"vendor123",role:"VENDOR",status:"ACTIVE"}];
-export const VENDORS=[{id:20,userId:2,storeName:"Sony Electronics Store",email:"vendor@example.com",phone:"9876543211",storeAddress:"Indiranagar, Bengaluru",status:"VERIFIED",createdAt:"2026-07-01",verifiedAt:"2026-07-03"},{id:21,userId:4,storeName:"Tech World",email:"pending@example.com",phone:"9876543213",storeAddress:"Whitefield, Bengaluru",status:"APPLIED",createdAt:"2026-08-10",verifiedAt:null}];
-export const ADDRESSES=[{id:1,userId:1,type:"Home",addressLine:"123 Main Street",city:"Bengaluru",state:"Karnataka",pincode:"560037",isDefault:true},{id:2,userId:1,type:"Office",addressLine:"Tech Park Road",city:"Bengaluru",state:"Karnataka",pincode:"560066",isDefault:false}];
-const img="https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=800";
-export const PRODUCTS=[{id:101,vendorId:2,name:"Sony WH-1000XM5",brand:"Sony",category:"AUDIO",description:"Premium wireless noise cancelling headphones.",price:29999,stock:18,rating:4.8,image:img},{id:102,vendorId:2,name:"Sony WF-1000XM5",brand:"Sony",category:"AUDIO",description:"True wireless noise cancelling earbuds.",price:24999,stock:24,rating:4.7,image:img},{id:103,vendorId:2,name:"Sony Bravia 55 Inch TV",brand:"Sony",category:"TV",description:"4K smart television with HDR support.",price:64999,stock:7,rating:4.6,image:img},{id:104,vendorId:2,name:"Sony Xperia Smartphone",brand:"Sony",category:"MOBILE",description:"Premium Android smartphone.",price:79999,stock:9,rating:4.5,image:img},{id:105,vendorId:2,name:"Wireless Keyboard",brand:"Sony",category:"ACCESSORIES",description:"Compact wireless keyboard.",price:2499,stock:30,rating:4.2,image:img},{id:106,vendorId:2,name:"Bluetooth Speaker",brand:"Sony",category:"AUDIO",description:"Portable Bluetooth speaker.",price:5999,stock:14,rating:4.4,image:img},{id:107,vendorId:2,name:"Wireless Mouse",brand:"Sony",category:"ACCESSORIES",description:"Ergonomic wireless mouse.",price:1499,stock:35,rating:4.2,image:img},{id:108,vendorId:2,name:"Gaming Controller",brand:"Sony",category:"ACCESSORIES",description:"Wireless gaming controller.",price:6999,stock:20,rating:4.6,image:img},{id:109,vendorId:2,name:"4K Monitor",brand:"Sony",category:"LAPTOP",description:"Sharp 4K productivity monitor.",price:28999,stock:5,rating:4.1,image:img}];
-export const REVIEWS=[{id:1,productId:101,userId:1,rating:5,review:"Excellent headphones.",createdAt:"2026-08-01"},{id:2,productId:101,userId:7,rating:4,review:"Very comfortable.",createdAt:"2026-08-03"}];
-export const ORDERS=[{id:10482,userId:1,addressId:1,status:"IN_PROGRESS",totalAmount:32498,orderedAt:"2026-08-12T10:30:00"},{id:10481,userId:1,addressId:2,status:"DELIVERED",totalAmount:6999,orderedAt:"2026-08-05T11:00:00"}];
-export const ORDER_ITEMS=[{id:501,orderId:10482,productId:101,vendorId:2,name:"Sony WH-1000XM5",quantity:1,unitPrice:29999,vendorStatus:"DISPATCHED"},{id:502,orderId:10482,productId:105,vendorId:2,name:"Wireless Keyboard",quantity:1,unitPrice:2499,vendorStatus:"PACKED"},{id:503,orderId:10481,productId:108,vendorId:2,name:"Gaming Controller",quantity:1,unitPrice:6999,vendorStatus:"DELIVERED"}];
-export const ORDER_STATUS_HISTORY=[{id:1,orderId:10482,orderItemId:501,status:"PLACED",timestamp:"2026-08-12T10:30:00",remarks:"Order placed"},{id:2,orderId:10482,orderItemId:501,status:"CONFIRMED",timestamp:"2026-08-12T11:00:00",remarks:"Vendor confirmed"},{id:3,orderId:10482,orderItemId:501,status:"PACKED",timestamp:"2026-08-12T16:00:00",remarks:"Product packed"},{id:4,orderId:10482,orderItemId:501,status:"DISPATCHED",timestamp:"2026-08-13T09:00:00",remarks:"Product dispatched"},{id:5,orderId:10482,orderItemId:502,status:"PLACED",timestamp:"2026-08-12T10:30:00",remarks:"Order placed"},{id:6,orderId:10482,orderItemId:502,status:"CONFIRMED",timestamp:"2026-08-12T12:00:00",remarks:"Vendor confirmed"},{id:7,orderId:10482,orderItemId:502,status:"PACKED",timestamp:"2026-08-13T08:30:00",remarks:"Product packed"},{id:8,orderId:10481,orderItemId:503,status:"PLACED",timestamp:"2026-08-05T11:00:00",remarks:"Order placed"},{id:9,orderId:10481,orderItemId:503,status:"CONFIRMED",timestamp:"2026-08-05T12:00:00",remarks:"Vendor confirmed"},{id:10,orderId:10481,orderItemId:503,status:"PACKED",timestamp:"2026-08-06T10:00:00",remarks:"Product packed"},{id:11,orderId:10481,orderItemId:503,status:"DISPATCHED",timestamp:"2026-08-06T15:00:00",remarks:"Product dispatched"},{id:12,orderId:10481,orderItemId:503,status:"OUT_FOR_DELIVERY",timestamp:"2026-08-08T09:00:00",remarks:"Out for delivery"},{id:13,orderId:10481,orderItemId:503,status:"DELIVERED",timestamp:"2026-08-08T17:00:00",remarks:"Delivered"}];
-export const CUSTOMER_ISSUES=[{id:1928,userId:1,vendorId:2,orderId:10482,productId:101,subject:"Delivery status query",description:"Please provide an expected delivery date.",status:"IN_PROGRESS",priority:"MEDIUM",response:"The product has been dispatched."},{id:1927,userId:1,vendorId:2,orderId:10481,productId:108,subject:"Warranty question",description:"I had a question about the warranty.",status:"RESOLVED",priority:"LOW",response:"The product has standard warranty coverage."}];
-export const CART_ITEMS=[];
+===== Home.jsx =====
+import { Link } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+import ProductCard from "../components/products/ProductCard";
+export default function Home() {
+  const { products } = useApp();
+  return (
+    <>
+      <section className="hero py-5">
+        <div className="container py-5">
+          <h1 className="display-5 fw-bold">
+            Everything you need, from trusted vendors.
+          </h1>
+          <p className="lead">
+            A complete multi-vendor e-commerce frontend built with React.
+          </p>
+          <Link to="/products" className="btn btn-light btn-lg">
+            Shop Products
+          </Link>
+        </div>
+      </section>
+      <section className="container py-5">
+        <div className="d-flex justify-content-between">
+          <h2>Popular Products</h2>
+          <Link to="/products">View all</Link>
+        </div>
+        <div className="row g-4">
+          {products.slice(0, 4).map((p) => (
+            <div className="col-sm-6 col-lg-3" key={p.id}>
+              <ProductCard product={p} />
+            </div>
+          ))}
+        </div>
+      </section>
+    </>
+  );
+}
+
+===== Issues.jsx =====
+import { useState } from "react";
+import { useApp } from "../context/AppContext";
+export default function Issues() {
+  const { user, issues, orders, addIssue } = useApp();
+  const [s, setS] = useState(""),
+    [d, setD] = useState(""),
+    [o, setO] = useState(""),
+    [p, setP] = useState("MEDIUM");
+  const submit = (e) => {
+    e.preventDefault();
+    if (!s || !d) return;
+    addIssue({
+      subject: s,
+      description: d,
+      orderId: o ? +o : null,
+      priority: p,
+    });
+    setS("");
+    setD("");
+    setO("");
+  };
+  return (
+    <div className="container py-4">
+      <h2>Customer Issues</h2>
+      <div className="row g-4">
+        <div className="col-lg-5">
+          <div className="card">
+            <div className="card-body">
+              <form onSubmit={submit}>
+                <input
+                  className="form-control mb-2"
+                  placeholder="Subject"
+                  value={s}
+                  onChange={(e) => setS(e.target.value)}
+                />
+                <textarea
+                  className="form-control mb-2"
+                  placeholder="Description"
+                  value={d}
+                  onChange={(e) => setD(e.target.value)}
+                />
+                <select
+                  className="form-select mb-2"
+                  value={o}
+                  onChange={(e) => setO(e.target.value)}
+                >
+                  <option value="">No specific order</option>
+                  {orders
+                    .filter((x) => x.userId === user.id)
+                    .map((x) => (
+                      <option key={x.id} value={x.id}>
+                        #{x.id}
+                      </option>
+                    ))}
+                </select>
+                <select
+                  className="form-select mb-2"
+                  value={p}
+                  onChange={(e) => setP(e.target.value)}
+                >
+                  <option>LOW</option>
+                  <option>MEDIUM</option>
+                  <option>HIGH</option>
+                  <option>URGENT</option>
+                </select>
+                <button className="btn btn-primary">Submit Issue</button>
+              </form>
+            </div>
+          </div>
+        </div>
+        <div className="col-lg-7">
+          {issues
+            .filter((i) => i.userId === user.id)
+            .map((i) => (
+              <div className="card mb-2" key={i.id}>
+                <div className="card-body">
+                  <div className="d-flex justify-content-between">
+                    <h5>
+                      #{i.id} — {i.subject}
+                    </h5>
+                    <span className="badge text-bg-secondary">{i.status}</span>
+                  </div>
+                  <p>{i.description}</p>
+                  {i.response && (
+                    <div className="alert alert-light">{i.response}</div>
+                  )}
+                </div>
+              </div>
+            ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== Login.jsx =====
+import { useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+
+export default function Login() {
+  const { login } = useApp();
+  const nav = useNavigate();
+
+  const [email, setEmail] = useState("user@example.com");
+  const [password, setPassword] = useState("user123");
+  const [error, setError] = useState("");
+
+  const submit = async (e) => {
+    e.preventDefault();
+
+    const r = await login(email, password);
+
+    if (!r.ok) {
+      return setError(r.message);
+    }
+
+    nav(
+      r.user.role === "USER"
+        ? "/user/home"
+        : r.user.role === "VENDOR"
+          ? "/vendor/dashboard"
+          : "/admin/dashboard",
+    );
+  };
+
+  return (
+    <div className="container py-5">
+      <div className="row justify-content-center">
+        <div className="col-md-6 col-lg-4">
+          <div className="card shadow-sm">
+            <div className="card-body p-4">
+              <h2>Login</h2>
+
+              {error && <div className="alert alert-danger">{error}</div>}
+
+              <form onSubmit={submit}>
+                <label>Email</label>
+                <input
+                  type="email"
+                  className="form-control mb-3"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+
+                <label>Password</label>
+                <input
+                  type="password"
+                  className="form-control mb-3"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                />
+
+                <button className="btn btn-primary w-100">Login</button>
+              </form>
+
+              <hr />
+
+              <small>
+                User: user@example.com / user123
+                <br />
+                Vendor: vendor@example.com / vendor123
+                <br />
+                Admin: admin@example.com / admin123
+                <br />
+                Pending vendor: pending@example.com / vendor123
+              </small>
+
+              <div className="mt-3">
+                <Link to="/register">Create account</Link>
+                {" · "}
+                <Link to="/vendor/register">Become a vendor</Link>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== OrderDetails.jsx =====
+import { Link, useParams } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+import OrderTracking from "../components/orders/OrderTracking";
+
+export default function OrderDetails() {
+  const { id } = useParams();
+  const { orders, addresses, user } = useApp();
+
+  const o = orders.find((x) => x.id === id);
+
+  if (!o || o.userId !== user.id) {
+    return (
+      <div className="container py-5">
+        <div className="alert alert-danger">Order not found.</div>
+      </div>
+    );
+  }
+
+  const a = addresses.find((x) => x.id === o.addressId);
+
+  return (
+    <div className="container py-4">
+      <Link to="/orders">← Orders</Link>
+
+      <div className="row g-4 mt-1">
+        <div className="col-lg-7">
+          <div className="card">
+            <div className="card-body">
+              <h3>Order #{o.id}</h3>
+
+              {o.items.map((i) => (
+                <div className="border-bottom py-3" key={i.id}>
+                  <div className="d-flex justify-content-between">
+                    <span>
+                      {i.name} × {i.quantity}
+                    </span>
+
+                    <strong>
+                      ₹{(i.unitPrice * i.quantity).toLocaleString("en-IN")}
+                    </strong>
+                  </div>
+
+                  <small>
+                    Vendor status: <strong>{i.vendorStatus}</strong>
+                  </small>
+                </div>
+              ))}
+
+              <div className="d-flex justify-content-between fs-5 mt-3">
+                <strong>Total</strong>
+                <strong>₹{o.totalAmount.toLocaleString("en-IN")}</strong>
+              </div>
+
+              {a && (
+                <div className="alert alert-light mt-3">
+                  {a.addressLine}, {a.city}, {a.state} - {a.pincode}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="col-lg-5">
+          {o.items.map((i) => (
+            <div className="card mb-3" key={i.id}>
+              <div className="card-body">
+                <h5>{i.name}</h5>
+                <OrderTracking item={i} />
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== Orders.jsx =====
+import { Link } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+export default function Orders() {
+  const { orders, user } = useApp(),
+    mine = orders.filter((o) => o.userId === user.id);
+  return (
+    <div className="container py-4">
+      <h2>My Orders</h2>
+      {mine.map((o) => (
+        <div className="card mb-3" key={o.id}>
+          <div className="card-body">
+            <div className="d-flex justify-content-between">
+              <strong>Order #{o.id}</strong>
+              <span className="badge text-bg-primary">{o.status}</span>
+            </div>
+            {o.items.map((i) => (
+              <div
+                className="border-bottom py-2 d-flex justify-content-between"
+                key={i.id}
+              >
+                <span>
+                  {i.name} × {i.quantity}
+                </span>
+                <span>{i.vendorStatus}</span>
+              </div>
+            ))}
+            <div className="d-flex justify-content-between mt-3">
+              <strong>Total</strong>
+              <strong>₹{o.totalAmount.toLocaleString("en-IN")}</strong>
+            </div>
+            <Link
+              to={`/orders/${o.id}`}
+              className="btn btn-outline-primary mt-3"
+            >
+              Track Order
+            </Link>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+===== ProductDetails.jsx =====
+import { useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+import ProductQA from "../components/products/ProductQA";
+import ReviewForm from "../components/products/ReviewForm";
+
+export default function ProductDetails() {
+  const { id } = useParams();
+  const nav = useNavigate();
+
+  const { products, vendors, reviews, orders, addToCart, user } = useApp();
+
+  const p = products.find((x) => x.id === id);
+  const [qty, setQty] = useState(1);
+
+  if (!p) {
+    return (
+      <div className="container py-5">
+        <div className="alert alert-danger">Product not found.</div>
+      </div>
+    );
+  }
+
+  const vendor = vendors.find((v) => v.userId === p.vendorId);
+
+  const mine = reviews.filter((r) => r.productId === p.id);
+
+  const purchased = orders.some(
+    (o) =>
+      String(o.userId) === String(user.id) &&
+      o.status === "DELIVERED" &&
+      o.items.some((i) => String(i.productId) === String(p.id)),
+  );
+
+  const myReview = reviews.find(
+    (r) =>
+      String(r.productId) === String(p.id) &&
+      String(r.userId) === String(user.id),
+  );
+
+  const canReview = user?.role === "USER" && purchased;
+
+  return (
+    <div className="container py-4">
+      <Link to="/products">← Back</Link>
+
+      <div className="row g-5 mt-1">
+        {/* Product Image */}
+        <div className="col-lg-6">
+          <img
+            src={p.image}
+            className="img-fluid rounded product-detail-image"
+            alt={p.name}
+          />
+        </div>
+
+        {/* Product Details */}
+        <div className="col-lg-6">
+          <small className="text-muted">
+            {p.brand} · {p.category}
+          </small>
+
+          <h1>{p.name}</h1>
+
+          <div className="d-flex align-items-center gap-2">
+            <span className="badge text-bg-warning">
+              ★ {Number(p.rating || 0).toFixed(1)}
+            </span>
+
+            <span className="text-muted">
+              {p.reviewCount || 0} {p.reviewCount === 1 ? "review" : "reviews"}
+            </span>
+          </div>
+
+          <h3 className="mt-3">₹{p.price.toLocaleString("en-IN")}</h3>
+
+          <p>{p.description}</p>
+
+          <p>
+            <strong>Stock:</strong> {p.stock || "Out of stock"}
+          </p>
+
+          {/* Cart / Buy Actions */}
+          {user?.role === "USER" && (
+            <div className="d-flex gap-2">
+              <input
+                type="number"
+                min="1"
+                max={p.stock}
+                className="form-control"
+                style={{ width: 90 }}
+                value={qty}
+                onChange={(e) =>
+                  setQty(Math.max(1, Math.min(+e.target.value || 1, p.stock)))
+                }
+              />
+
+              <button
+                className="btn btn-primary"
+                disabled={!p.stock}
+                onClick={() => addToCart(p, qty)}
+              >
+                Add to Cart
+              </button>
+
+              <button
+                className="btn btn-success"
+                disabled={!p.stock}
+                onClick={() => {
+                  addToCart(p, qty);
+                  nav("/cart");
+                }}
+              >
+                Buy Now
+              </button>
+            </div>
+          )}
+
+          {/* Vendor */}
+          <div className="card mt-3">
+            <div className="card-body">
+              <h5>Sold By</h5>
+              {vendor?.storeName || "Unknown vendor"}
+            </div>
+          </div>
+
+          <ProductQA />
+        </div>
+      </div>
+
+      {/* Reviews */}
+      <section className="mt-5">
+        <h3>Reviews</h3>
+
+        {mine.map((r) => (
+          <div className="card mb-2" key={r.id}>
+            <div className="card-body">
+              <div className="text-warning">{"★".repeat(r.rating)}</div>
+
+              <p>{r.review}</p>
+
+              <small>{r.createdAt}</small>
+            </div>
+          </div>
+        ))}
+
+        {canReview && !myReview && <ReviewForm productId={p.id} />}
+
+        {myReview && <ReviewForm productId={p.id} existingReview={myReview} />}
+      </section>
+    </div>
+  );
+}
+
+===== Products.jsx =====
+import { useMemo, useState } from "react";
+import ProductCard from "../components/products/ProductCard";
+import { useApp } from "../context/AppContext";
+export default function Products() {
+  const { products } = useApp();
+  const [q, setQ] = useState(""),
+    [brand, setBrand] = useState(""),
+    [cat, setCat] = useState(""),
+    [min, setMin] = useState(""),
+    [max, setMax] = useState(""),
+    [rating, setRating] = useState(""),
+    [stock, setStock] = useState(""),
+    [sort, setSort] = useState(""),
+    [page, setPage] = useState(1);
+  const brands = [...new Set(products.map((p) => p.brand))],
+    cats = [...new Set(products.map((p) => p.category))];
+  const filtered = useMemo(() => {
+    let r = products.filter(
+      (p) =>
+        `${p.name} ${p.brand} ${p.description}`
+          .toLowerCase()
+          .includes(q.toLowerCase()) &&
+        (!brand || p.brand === brand) &&
+        (!cat || p.category === cat) &&
+        (!min || p.price >= +min) &&
+        (!max || p.price <= +max) &&
+        (!rating || p.rating >= +rating) &&
+        (!stock || (stock === "in" ? p.stock > 0 : p.stock === 0)),
+    );
+    if (sort === "low") r.sort((a, b) => a.price - b.price);
+    if (sort === "high") r.sort((a, b) => b.price - a.price);
+    if (sort === "rating") r.sort((a, b) => b.rating - a.rating);
+    return r;
+  }, [products, q, brand, cat, min, max, rating, stock, sort]);
+  const size = 9,
+    total = Math.max(1, Math.ceil(filtered.length / size)),
+    items = filtered.slice((page - 1) * size, page * size);
+  const change = (fn, v) => {
+    fn(v);
+    setPage(1);
+  };
+  return (
+    <div className="container py-4">
+      <div className="row g-4">
+        <div className="col-lg-3">
+          <div className="card">
+            <div className="card-body">
+              <h5>Filters</h5>
+              <input
+                className="form-control mt-3"
+                placeholder="Search"
+                value={q}
+                onChange={(e) => change(setQ, e.target.value)}
+              />
+              <select
+                className="form-select mt-3"
+                value={brand}
+                onChange={(e) => change(setBrand, e.target.value)}
+              >
+                <option value="">All brands</option>
+                {brands.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+              <select
+                className="form-select mt-3"
+                value={cat}
+                onChange={(e) => change(setCat, e.target.value)}
+              >
+                <option value="">All categories</option>
+                {cats.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+              <div className="row g-2">
+                <div className="col">
+                  <input
+                    type="number"
+                    className="form-control mt-3"
+                    placeholder="Min ₹"
+                    value={min}
+                    onChange={(e) => change(setMin, e.target.value)}
+                  />
+                </div>
+                <div className="col">
+                  <input
+                    type="number"
+                    className="form-control mt-3"
+                    placeholder="Max ₹"
+                    value={max}
+                    onChange={(e) => change(setMax, e.target.value)}
+                  />
+                </div>
+              </div>
+              <select
+                className="form-select mt-3"
+                value={rating}
+                onChange={(e) => change(setRating, e.target.value)}
+              >
+                <option value="">Any rating</option>
+                <option value="4">4+</option>
+                <option value="4.5">4.5+</option>
+              </select>
+              <select
+                className="form-select mt-3"
+                value={stock}
+                onChange={(e) => change(setStock, e.target.value)}
+              >
+                <option value="">All availability</option>
+                <option value="in">In Stock</option>
+                <option value="out">Out of Stock</option>
+              </select>
+              <select
+                className="form-select mt-3"
+                value={sort}
+                onChange={(e) => change(setSort, e.target.value)}
+              >
+                <option value="">Default</option>
+                <option value="low">Price low → high</option>
+                <option value="high">Price high → low</option>
+                <option value="rating">Rating</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div className="col-lg-9">
+          <div className="d-flex justify-content-between">
+            <h2>Products</h2>
+            <span>{filtered.length} results</span>
+          </div>
+          <div className="row g-4">
+            {items.map((p) => (
+              <div className="col-md-6 col-xl-4" key={p.id}>
+                <ProductCard product={p} />
+              </div>
+            ))}
+          </div>
+          {!items.length && (
+            <div className="alert alert-info mt-3">
+              No products match your filters.
+            </div>
+          )}
+          {total > 1 && (
+            <nav className="mt-4">
+              <ul className="pagination">
+                {Array.from({ length: total }, (_, i) => i + 1).map((n) => (
+                  <li
+                    className={`page-item ${page === n ? "active" : ""}`}
+                    key={n}
+                  >
+                    <button className="page-link" onClick={() => setPage(n)}>
+                      {n}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </nav>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== Profile.jsx =====
+import { Link } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+export default function Profile() {
+  const { user, addresses, orders, reviews, issues } = useApp();
+  return (
+    <div className="container py-4">
+      <h2>Profile</h2>
+      <div className="row g-4">
+        <div className="col-lg-4">
+          <div className="card">
+            <div className="card-body">
+              <h5>Personal Information</h5>
+              <p>
+                Name: <strong>{user.name}</strong>
+              </p>
+              <p>
+                Email: <strong>{user.email}</strong>
+              </p>
+              <p>
+                Role: <strong>{user.role}</strong>
+              </p>
+            </div>
+          </div>
+        </div>
+        <div className="col-lg-8">
+          <div className="card mb-3">
+            <div className="card-body">
+              <div className="d-flex justify-content-between">
+                <h5>Addresses</h5>
+                <Link to="/profile/addresses">Manage</Link>
+              </div>
+              {addresses
+                .filter((a) => a.userId === user.id)
+                .map((a) => (
+                  <div className="border p-2 mb-2" key={a.id}>
+                    {a.type}: {a.addressLine}, {a.city} - {a.pincode}
+                  </div>
+                ))}
+            </div>
+          </div>
+          <div className="card">
+            <div className="card-body">
+              <div className="row text-center">
+                <div className="col">
+                  <b className="fs-3">
+                    {orders.filter((o) => o.userId === user.id).length}
+                  </b>
+                  <div>Orders</div>
+                </div>
+                <div className="col">
+                  <b className="fs-3">
+                    {reviews.filter((r) => r.userId === user.id).length}
+                  </b>
+                  <div>Reviews</div>
+                </div>
+                <div className="col">
+                  <b className="fs-3">
+                    {issues.filter((i) => i.userId === user.id).length}
+                  </b>
+                  <div>Issues</div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="mt-3 d-flex gap-2">
+            <Link className="btn btn-outline-primary" to="/profile/reviews">
+              My Reviews
+            </Link>
+            <Link className="btn btn-outline-primary" to="/profile/issues">
+              My Issues
+            </Link>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== Register.jsx =====
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+
+export default function Register() {
+  const { registerUser } = useApp();
+  const nav = useNavigate();
+
+  const [f, setF] = useState({
+    name: "",
+    email: "",
+    phone: "",
+    password: "",
+  });
+
+  const [err, setErr] = useState("");
+
+  const s = async (e) => {
+    e.preventDefault();
+    setErr("");
+    const r = await registerUser(f);
+
+    if (!r.ok) {
+      return setErr(r.message);
+    }
+
+    nav("/login");
+  };
+
+  return (
+    <div className="container py-5">
+      <div className="col-md-6 mx-auto card">
+        <div className="card-body">
+          <h2>Create Account</h2>
+
+          {err && <div className="alert alert-danger">{err}</div>}
+
+          <form onSubmit={s}>
+            {Object.keys(f).map((k) => (
+              <div className="mb-3" key={k}>
+                <label className="form-label">{k}</label>
+
+                <input
+                  className="form-control"
+                  name={k}
+                  type={
+                    k === "password"
+                      ? "password"
+                      : k === "email"
+                        ? "email"
+                        : k === "phone"
+                          ? "tel"
+                          : "text"
+                  }
+                  required
+                  value={f[k]}
+                  onChange={(e) =>
+                    setF({
+                      ...f,
+                      [e.target.name]: e.target.value,
+                    })
+                  }
+                />
+              </div>
+            ))}
+
+            <button className="btn btn-primary w-100">Create Account</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== Reviews.jsx =====
+import { Link } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+export default function Reviews() {
+  const { user, reviews, products } = useApp();
+  return (
+    <div className="container py-4">
+      <h2>My Reviews</h2>
+      {reviews
+        .filter((r) => r.userId === user.id)
+        .map((r) => {
+          const p = products.find((x) => x.id === r.productId);
+          return (
+            <div className="card mb-2" key={r.id}>
+              <div className="card-body">
+                <Link to={`/products/${r.productId}`}>
+                  <h5>{p?.name}</h5>
+                </Link>
+                <div className="text-warning">{"★".repeat(r.rating)}</div>
+                <p>{r.review}</p>
+                <small>{r.createdAt}</small>
+              </div>
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
+===== VendorRegister.jsx =====
+import { useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+export default function VendorRegister() {
+  const { registerVendor } = useApp(),
+    nav = useNavigate();
+  const [f, setF] = useState({
+      ownerName: "",
+      storeName: "",
+      email: "",
+      phone: "",
+      storeAddress: "",
+      password: "",
+    }),
+    [err, setErr] = useState(""),
+    [ok, setOk] = useState(false);
+  const s = (e) => {
+    e.preventDefault();
+    const r = registerVendor(f);
+    if (!r.ok) return setErr(r.message);
+    setOk(true);
+  };
+  if (ok)
+    return (
+      <div className="container py-5">
+        <div className="alert alert-success">
+          <h4>Application submitted</h4>
+          <p>Status: APPLIED. Admin approval is required.</p>
+          <button className="btn btn-primary" onClick={() => nav("/login")}>
+            Go to Login
+          </button>
+        </div>
+      </div>
+    );
+  return (
+    <div className="container py-5">
+      <div className="col-md-7 mx-auto card">
+        <div className="card-body">
+          <h2>Vendor Registration</h2>
+          {err && <div className="alert alert-danger">{err}</div>}
+          <form onSubmit={s}>
+            {Object.keys(f).map((k) => (
+              <div className="mb-3" key={k}>
+                <label className="form-label">{k}</label>
+                {k === "storeAddress" ? (
+                  <textarea
+                    className="form-control"
+                    name={k}
+                    required
+                    value={f[k]}
+                    onChange={(e) => setF({ ...f, [k]: e.target.value })}
+                  />
+                ) : (
+                  <input
+                    className="form-control"
+                    name={k}
+                    type={k === "password" ? "password" : "text"}
+                    required
+                    value={f[k]}
+                    onChange={(e) => setF({ ...f, [k]: e.target.value })}
+                  />
+                )}
+              </div>
+            ))}
+            <button className="btn btn-primary w-100">
+              Submit Application
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== AdminDashboard.jsx =====
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+export default function AdminDashboard() {
+  const { users, vendors, products, orders, issues } = useApp();
+  return (
+    <PortalLayout type="admin">
+      <div className="py-4">
+        <h2>Admin Dashboard</h2>
+        <div className="row g-3">
+          {[
+            ["Users", users.length],
+            ["Vendors", vendors.length],
+            [
+              "Pending Vendors",
+              vendors.filter((v) => v.status === "APPLIED").length,
+            ],
+            ["Products", products.length],
+            [
+              "Open Issues",
+              issues.filter((i) => !["RESOLVED", "CLOSED"].includes(i.status))
+                .length,
+            ],
+            ["Orders", orders.length],
+          ].map(([a, b]) => (
+            <div className="col-sm-6 col-xl-4" key={a}>
+              <div className="card stat-card">
+                <div className="card-body">
+                  <small>{a}</small>
+                  <div className="fs-2 fw-bold">{b}</div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </PortalLayout>
+  );
+}
+
+===== AdminIssues.jsx =====
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+export default function AdminIssues() {
+  const { issues, updateIssue, vendors } = useApp();
+  return (
+    <PortalLayout type="admin">
+      <div className="py-4">
+        <h2>Issue Management</h2>
+        {issues.map((i) => (
+          <div className="card mb-3" key={i.id}>
+            <div className="card-body row align-items-center">
+              <div className="col-lg-6">
+                <h5>
+                  #{i.id} — {i.subject}
+                </h5>
+                <p>{i.description}</p>
+                <small>
+                  Priority: {i.priority} · Order: {i.orderId || "N/A"}
+                </small>
+              </div>
+              <div className="col-lg-3">
+                <select
+                  className="form-select"
+                  value={i.vendorId || ""}
+                  onChange={(e) =>
+                    updateIssue(i.id, {
+                      vendorId: e.target.value ? +e.target.value : null,
+                    })
+                  }
+                >
+                  <option value="">Unassigned</option>
+                  {vendors
+                    .filter((v) => v.status === "VERIFIED")
+                    .map((v) => (
+                      <option key={v.id} value={v.userId}>
+                        {v.storeName}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div className="col-lg-3">
+                <select
+                  className="form-select"
+                  value={i.status}
+                  onChange={(e) =>
+                    updateIssue(i.id, { status: e.target.value })
+                  }
+                >
+                  <option>OPEN</option>
+                  <option>IN_PROGRESS</option>
+                  <option>RESOLVED</option>
+                  <option>CLOSED</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </PortalLayout>
+  );
+}
+
+===== AdminOrders.jsx =====
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+const statuses = [
+  "PLACED",
+  "CONFIRMED",
+  "PACKED",
+  "DISPATCHED",
+  "OUT_FOR_DELIVERY",
+  "DELIVERED",
+  "CANCELLED",
+  "RETURNED",
+];
+export default function AdminOrders() {
+  const { orders, updateAdminOrderStatus } = useApp();
+  return (
+    <PortalLayout type="admin">
+      <div className="py-4">
+        <h2>Order Management</h2>
+        {orders.map((o) => (
+          <div className="card mb-3" key={o.id}>
+            <div className="card-header">
+              <strong>Order #{o.id}</strong>
+            </div>
+            <div className="card-body">
+              {o.items.map((i) => (
+                <div
+                  className="border rounded p-2 mb-2 row align-items-center"
+                  key={i.id}
+                >
+                  <div className="col-md-5">
+                    {i.name} × {i.quantity}
+                  </div>
+                  <div className="col-md-3">{i.vendorStatus}</div>
+                  <div className="col-md-4">
+                    <select
+                      className="form-select"
+                      value={i.vendorStatus}
+                      onChange={(e) =>
+                        updateAdminOrderStatus(o.id, i.id, e.target.value)
+                      }
+                    >
+                      {statuses.map((s) => (
+                        <option key={s}>{s}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </PortalLayout>
+  );
+}
+
+===== AdminReviews.jsx =====
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+export default function AdminReviews() {
+  const { reviews, products, deleteReview } = useApp();
+  return (
+    <PortalLayout type="admin">
+      <div className="py-4">
+        <h2>Review Moderation</h2>
+        {reviews.map((r) => (
+          <div className="card mb-2" key={r.id}>
+            <div className="card-body">
+              <h5>{products.find((p) => p.id === r.productId)?.name}</h5>
+              <div className="text-warning">{"★".repeat(r.rating)}</div>
+              <p>{r.review}</p>
+              <button
+                className="btn btn-sm btn-outline-danger"
+                onClick={() => deleteReview(r.id)}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </PortalLayout>
+  );
+}
+
+===== AdminUsers.jsx =====
+import { useApp } from "../../context/AppContext";
+import PortalLayout from "../../components/common/PortalLayout";
+export default function AdminUsers() {
+  const { users, updateUserStatus } = useApp();
+  return (
+    <PortalLayout type="admin">
+      <div className="py-4">
+        <h2>User Management</h2>
+        <div className="card">
+          <div className="card-body table-responsive">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Name</th>
+                  <th>Email</th>
+                  <th>Role</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((u) => (
+                  <tr key={u.id}>
+                    <td>{u.id}</td>
+                    <td>{u.name}</td>
+                    <td>{u.email}</td>
+                    <td>{u.role}</td>
+                    <td>{u.status}</td>
+                    <td>
+                      {u.role !== "ADMIN" && (
+                        <button
+                          className="btn btn-sm btn-outline-danger"
+                          onClick={() =>
+                            updateUserStatus(
+                              u.id,
+                              u.status === "ACTIVE" ? "DISABLED" : "ACTIVE",
+                            )
+                          }
+                        >
+                          {u.status === "ACTIVE" ? "Disable" : "Enable"}
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </PortalLayout>
+  );
+}
+
+===== AdminVendors.jsx =====
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+export default function AdminVendors() {
+  const { vendors, approveVendor, rejectVendor, deleteVendor } = useApp();
+  return (
+    <PortalLayout type="admin">
+      <div className="py-4">
+        <h2>Vendor Management</h2>
+        <div className="card">
+          <div className="card-body table-responsive">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Store</th>
+                  <th>Email</th>
+                  <th>Status</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {vendors.map((v) => (
+                  <tr key={v.id}>
+                    <td>{v.storeName}</td>
+                    <td>{v.email}</td>
+                    <td>{v.status}</td>
+                    <td>
+                      {v.status === "APPLIED" && (
+                        <>
+                          <button
+                            className="btn btn-sm btn-success me-2"
+                            onClick={() => approveVendor(v.id)}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            className="btn btn-sm btn-outline-danger"
+                            onClick={() => rejectVendor(v.id)}
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                      {v.status === "VERIFIED" && (
+                        <button
+                          className="btn btn-sm btn-danger"
+                          onClick={() => deleteVendor(v.id)}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </PortalLayout>
+  );
+}
+
+===== VendorDashboard.jsx =====
+import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";export default function VendorDashboard(){const {products,orders,issues,user}=useApp();const ps=products.filter(p=>p.vendorId===user.id),os=orders.filter(o=>o.items.some(i=>i.vendorId===user.id)),is=issues.filter(i=>i.vendorId===user.id),sales=os.reduce((s,o)=>s+o.items.filter(i=>i.vendorId===user.id).reduce((a,i)=>a+i.quantity*i.unitPrice,0),0);return <PortalLayout type="vendor"><div className="py-4"><h2>Vendor Dashboard</h2><div className="row g-3">{[["Products",ps.length],["Orders",os.length],["Low Stock",ps.filter(p=>p.stock<10).length],["Open Issues",is.filter(i=>i.status!=="RESOLVED").length],["Sales",`₹${sales.toLocaleString("en-IN")}`]].map(([a,b])=><div className="col-sm-6 col-xl-3" key={a}><div className="card stat-card"><div className="card-body"><small>{a}</small><div className="fs-2 fw-bold">{b}</div></div></div></div>)}</div></div></PortalLayout>}
+
+===== VendorIssues.jsx =====
+import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";export default function VendorIssues(){const {issues,user,orders,updateIssue}=useApp();const mine=issues.filter(i=>i.vendorId===user.id||orders.find(o=>o.id===i.orderId)?.items.some(x=>x.vendorId===user.id));return <PortalLayout type="vendor"><div className="py-4"><h2>Customer Issues</h2>{mine.map(i=><div className="card mb-3" key={i.id}><div className="card-body"><div className="d-flex justify-content-between"><h5>#{i.id} — {i.subject}</h5><span className="badge text-bg-secondary">{i.status}</span></div><p>{i.description}</p><button className="btn btn-outline-primary btn-sm me-2" onClick={()=>updateIssue(i.id,{status:"IN_PROGRESS"})}>In Progress</button><button className="btn btn-success btn-sm" onClick={()=>updateIssue(i.id,{status:"RESOLVED",response:"Resolved by vendor."})}>Resolve</button></div></div>)}</div></PortalLayout>}
+
+===== VendorOrders.jsx =====
+import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";const next={PLACED:["CONFIRMED"],CONFIRMED:["PACKED"],PACKED:["DISPATCHED"],DISPATCHED:["OUT_FOR_DELIVERY"],OUT_FOR_DELIVERY:["DELIVERED"],DELIVERED:[]};export default function VendorOrders(){const {orders,user,updateVendorOrderStatus}=useApp();const mine=orders.map(o=>({...o,items:o.items.filter(i=>i.vendorId===user.id)})).filter(o=>o.items.length);return <PortalLayout type="vendor"><div className="py-4"><h2>Vendor Orders</h2><p className="text-muted">Status changes affect only your products in a multi-vendor order.</p>{mine.map(o=><div className="card mb-3" key={o.id}><div className="card-header"><strong>Order #{o.id}</strong></div><div className="card-body">{o.items.map(i=><div className="border rounded p-3 mb-2" key={i.id}><div className="row align-items-center"><div className="col-lg-5"><strong>{i.name}</strong><div>Qty: {i.quantity}</div></div><div className="col-lg-3"><span className="badge text-bg-primary">{i.vendorStatus}</span></div><div className="col-lg-4"><select className="form-select" value={i.vendorStatus} onChange={e=>updateVendorOrderStatus(o.id,i.id,e.target.value)} disabled={!next[i.vendorStatus]?.length}><option>{i.vendorStatus}</option>{next[i.vendorStatus]?.map(s=><option key={s}>{s}</option>)}</select></div></div></div>)}</div></div>)}</div></PortalLayout>}
+
+===== VendorProductEdit.jsx =====
+import {useEffect,useState} from "react";import {useNavigate,useParams} from "react-router-dom";import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";const empty={name:"",brand:"",category:"ACCESSORIES",price:"",stock:"",description:"",image:""};export default function VendorProductEdit(){const {productId}=useParams(),nav=useNavigate(),{products,user,addProduct,updateProduct}=useApp(),existing=products.find(p=>p.id===+productId&&p.vendorId===user.id);const [f,setF]=useState(empty);useEffect(()=>{if(existing)setF({name:existing.name,brand:existing.brand,category:existing.category,price:existing.price,stock:existing.stock,description:existing.description,image:existing.image})},[existing]);const submit=e=>{e.preventDefault();const d={...f,price:+f.price,stock:+f.stock};existing?updateProduct(existing.id,d):addProduct(d);nav("/vendor/products")};return <PortalLayout type="vendor"><div className="py-4"><h2>{existing?"Edit":"Create"} Product</h2><form className="card card-body row g-3" onSubmit={submit}>{["name","brand","price","stock","image"].map(k=><div className="col-md-6" key={k}><input className="form-control" name={k} placeholder={k} required={k!=="image"} value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/></div>)}<div className="col-md-6"><select className="form-select" value={f.category} onChange={e=>setF({...f,category:e.target.value})}>{["ELECTRONICS","MOBILE","LAPTOP","AUDIO","TV","HOME_APPLIANCES","ACCESSORIES","OTHER"].map(x=><option key={x}>{x}</option>)}</select></div><div className="col-12"><textarea className="form-control" rows="4" placeholder="description" required value={f.description} onChange={e=>setF({...f,description:e.target.value})}/></div><div><button className="btn btn-primary">Save</button></div></form></div></PortalLayout>}
+
+===== VendorProducts.jsx =====
+import {Link} from "react-router-dom";import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";export default function VendorProducts(){const {products,user,deleteProduct}=useApp();const mine=products.filter(p=>p.vendorId===user.id);return <PortalLayout type="vendor"><div className="py-4"><div className="d-flex justify-content-between"><h2>Product Management</h2><Link className="btn btn-primary" to="/vendor/products/create">Add Product</Link></div><div className="card mt-3"><div className="card-body table-responsive"><table className="table"><thead><tr><th>Product</th><th>Price</th><th>Stock</th><th>Actions</th></tr></thead><tbody>{mine.map(p=><tr key={p.id}><td>{p.name}</td><td>₹{p.price.toLocaleString("en-IN")}</td><td>{p.stock}</td><td><Link className="btn btn-sm btn-outline-primary me-2" to={`/vendor/products/${p.id}/edit`}>Edit</Link><button className="btn btn-sm btn-outline-danger" onClick={()=>deleteProduct(p.id)}>Delete</button></td></tr>)}</tbody></table></div></div></div></PortalLayout>}
+
+===== VendorProfile.jsx =====
+import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";export default function VendorProfile(){const {user,vendors}=useApp(),v=vendors.find(x=>x.userId===user.id);return <PortalLayout type="vendor"><div className="py-4"><h2>Vendor Profile</h2><div className="card"><div className="card-body"><p><strong>Store:</strong> {v?.storeName}</p><p><strong>Account:</strong> {user.email}</p><p><strong>Address:</strong> {v?.storeAddress}</p><p><strong>Status:</strong> <span className="badge text-bg-success">{v?.status}</span></p></div></div></div></PortalLayout>}
 

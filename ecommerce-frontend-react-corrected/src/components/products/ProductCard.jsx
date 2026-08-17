@@ -30,26 +30,26 @@ export default function ProductCard({ product }) {
 
         <h5 className="mt-1">{product.name}</h5>
 
-        <p className="small text-muted flex-grow-1">
-          {product.description}
-        </p>
+        <p className="small text-muted flex-grow-1">{product.description}</p>
 
         <div className="d-flex justify-content-between">
           <strong>₹{product.price.toLocaleString("en-IN")}</strong>
-          <span className="badge text-bg-warning">
-            ★ {product.rating}
-          </span>
+          <div className="text-end">
+            <span className="badge text-bg-warning">
+              ★ {Number(product.rating || 0).toFixed(1)}
+            </span>
+
+            <div className="small text-muted">
+              {product.reviewCount || 0} reviews
+            </div>
+          </div>
         </div>
 
         <small className={product.stock ? "text-success" : "text-danger"}>
-          {product.stock
-            ? `In stock (${product.stock})`
-            : "Out of stock"}
+          {product.stock ? `In stock (${product.stock})` : "Out of stock"}
         </small>
 
-        {error && (
-          <small className="text-danger mt-1">{error}</small>
-        )}
+        {error && <small className="text-danger mt-1">{error}</small>}
 
         <div className="d-flex gap-2 mt-2">
           <Link

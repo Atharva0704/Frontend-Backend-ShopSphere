@@ -35,8 +35,14 @@ const normalizeAddress = (a) => ({
 const normalizeReview = (r) => ({
   ...r,
   id: r._id || r.id,
-  userId: r.userId?._id || r.userId,
   productId: r.productId?._id || r.productId,
+  userId: r.userId?._id || r.userId,
+  user: r.userId?.name
+    ? {
+        id: r.userId._id,
+        name: r.userId.name,
+      }
+    : null,
 });
 
 const normalizeOrder = (o) => ({
@@ -72,7 +78,9 @@ export function AppProvider({ children }) {
     }
   });
 
-  const [token, setToken] = useState(() => localStorage.getItem("shopsphereToken"));
+  const [token, setToken] = useState(() =>
+    localStorage.getItem("shopsphereToken"),
+  );
   const [products, setProducts] = useState([]);
   const [cartItems, setCartItems] = useState([]);
   const [cartTotal, setCartTotal] = useState(0);
@@ -128,9 +136,12 @@ export function AppProvider({ children }) {
       ]);
 
       setAddresses((addressData || []).map(normalizeAddress));
+
       setOrders((orderData || []).map(normalizeOrder));
+
       setIssues((issueData || []).map(normalizeIssue));
-      await loadCart();
+
+      await Promise.all([loadCart(), loadReviews()]);
     }
 
     if (user.role === "VENDOR") {
@@ -154,9 +165,14 @@ export function AppProvider({ children }) {
       ]);
 
       setVendors((vendorData || []).map(normalizeVendor));
+
       setUsers((userData || []).map(normalizeUser));
+
       setOrders((orderData || []).map(normalizeOrder));
+
       setIssues((issueData || []).map(normalizeIssue));
+
+      await loadReviews();
     }
   }, [user, loadCart]);
 
@@ -285,7 +301,7 @@ export function AppProvider({ children }) {
   const updateVendorOrderStatus = async (orderId, itemId, status) => {
     const data = await api.patch(
       `/orders/vendor/${orderId}/items/${itemId}/status`,
-      { status }
+      { status },
     );
     const updated = data;
 
@@ -298,10 +314,10 @@ export function AppProvider({ children }) {
               items: o.items.map((i) =>
                 i.id === itemId
                   ? { ...i, ...updated, id: itemId, vendorStatus: status }
-                  : i
+                  : i,
               ),
-            }
-      )
+            },
+      ),
     );
 
     const refreshed = await api.get("/orders/vendor/list");
@@ -311,7 +327,7 @@ export function AppProvider({ children }) {
   const updateAdminOrderStatus = async (orderId, itemId, status) => {
     const data = await api.patch(
       `/orders/admin/${orderId}/items/${itemId}/status`,
-      { status }
+      { status },
     );
 
     setOrders((prev) =>
@@ -323,10 +339,10 @@ export function AppProvider({ children }) {
               items: o.items.map((i) =>
                 i.id === itemId
                   ? { ...i, ...data, id: itemId, vendorStatus: status }
-                  : i
+                  : i,
               ),
-            }
-      )
+            },
+      ),
     );
 
     const refreshed = await api.get("/orders/admin/list");
@@ -393,41 +409,66 @@ export function AppProvider({ children }) {
     const address = normalizeAddress(updated);
     setAddresses((prev) =>
       prev.map((a) =>
-        a.userId === user.id ? { ...a, isDefault: a.id === address.id } : a
-      )
+        a.userId === user.id ? { ...a, isDefault: a.id === address.id } : a,
+      ),
     );
   };
 
   const addReview = async (productId, rating, review) => {
-    try {
-      const created = await api.post(`/reviews/product/${productId}`, {
-        rating: Number(rating),
-        review,
-      });
-      const normalized = normalizeReview(created);
-      setReviews((prev) => [normalized, ...prev]);
-      await loadProducts();
-      return { ok: true };
-    } catch (error) {
-      return { ok: false, message: error.message };
-    }
+    const created = await api.post(`/reviews/product/${productId}`, {
+      rating: Number(rating),
+      review: review.trim(),
+    });
+
+    const normalized = normalizeReview(created);
+
+    setReviews((prev) => [
+      normalized,
+      ...prev.filter(
+        (r) =>
+          !(
+            String(r.productId) === String(productId) &&
+            String(r.userId) === String(user.id)
+          ),
+      ),
+    ]);
+
+    await loadProducts();
+
+    return normalized;
+  };
+  const updateReview = async (id, data) => {
+    const updated = await api.put(`/reviews/${id}`, data);
+
+    const review = normalizeReview(updated);
+
+    setReviews((prev) =>
+      prev.map((r) => (String(r.id) === String(id) ? review : r)),
+    );
+
+    await loadProducts();
+
+    return review;
   };
 
-  const loadProductReviews = async (productId) => {
+  const loadProductReviews = useCallback(async (productId) => {
     const data = await api.get(`/reviews/product/${productId}`);
+
     const normalized = (data || []).map(normalizeReview);
 
     setReviews((prev) => [
-      ...prev.filter((r) => r.productId !== productId),
+      ...prev.filter((r) => String(r.productId) !== String(productId)),
       ...normalized,
     ]);
 
     return normalized;
-  };
+  }, []);
 
   const deleteReview = async (id) => {
     await api.delete(`/reviews/${id}`);
-    setReviews((prev) => prev.filter((r) => r.id !== id));
+
+    setReviews((prev) => prev.filter((r) => String(r.id) !== String(id)));
+
     await loadProducts();
   };
 
@@ -453,6 +494,17 @@ export function AppProvider({ children }) {
     const next = normalizeUser(updated);
     setUsers((prev) => prev.map((u) => (u.id === id ? next : u)));
   };
+  const loadReviews = useCallback(async () => {
+    if (!products.length) return;
+
+    const results = await Promise.all(
+      products.map((p) => api.get(`/reviews/product/${p.id}`).catch(() => [])),
+    );
+
+    const allReviews = results.flat();
+
+    setReviews(allReviews.map(normalizeReview));
+  }, [products]);
 
   const value = useMemo(
     () => ({
@@ -492,6 +544,8 @@ export function AppProvider({ children }) {
       setDefaultAddress,
       reviews,
       addReview,
+      updateReview,
+      deleteReview,
       loadProductReviews,
       deleteReview,
     }),
@@ -508,7 +562,7 @@ export function AppProvider({ children }) {
       vendors,
       addresses,
       reviews,
-    ]
+    ],
   );
 
   return <C.Provider value={value}>{children}</C.Provider>;
