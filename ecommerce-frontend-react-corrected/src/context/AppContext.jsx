@@ -14,6 +14,13 @@ const normalizeProduct = (p) => ({
   ...p,
   id: p._id || p.id,
   image: p.imageUrl || p.image || "",
+  vendor: p.vendor
+    ? {
+        ...p.vendor,
+        id: p.vendor._id || p.vendor.id,
+        userId: p.vendor.userId?._id || p.vendor.userId,
+      }
+    : null,
 });
 
 const normalizeUser = (u) => ({

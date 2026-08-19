@@ -8,9 +8,11 @@ export default function ProductDetails() {
   const { id } = useParams();
   const nav = useNavigate();
 
-  const { products, vendors, reviews, orders, addToCart, user } = useApp();
+  const { products, reviews, orders, addToCart, user } = useApp();
 
   const p = products.find((x) => String(x.id) === String(id));
+
+  const vendor = p?.vendor;
   const [qty, setQty] = useState(1);
 
   if (!p) {
@@ -20,8 +22,6 @@ export default function ProductDetails() {
       </div>
     );
   }
-
-  const vendor = vendors.find((v) => v.userId === p.vendorId);
 
   const mine = reviews.filter((r) => r.productId === p.id);
 
