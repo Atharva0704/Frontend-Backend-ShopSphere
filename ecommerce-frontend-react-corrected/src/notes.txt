@@ -104,8 +104,145 @@ export default function App() {
     </>
   );
 }
+===== tilt3d.jsx =====
+import { useRef } from "react";
+
+// Wraps any card in a real 3D tilt that follows the cursor, with a
+// spotlight highlight and a shadow that shifts opposite the tilt.
+// Usage: <Tilt3D><ProductCardInner .../></Tilt3D>
+export default function Tilt3D({ children, className = "", max = 10 }) {
+  const ref = useRef(null);
+
+  const onMove = (e) => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const px = (e.clientX - r.left) / r.width; // 0..1
+    const py = (e.clientY - r.top) / r.height; // 0..1
+    const rx = (0.5 - py) * max * 2; // rotateX
+    const ry = (px - 0.5) * max * 2; // rotateY
+    el.style.setProperty("--rx", `${rx}deg`);
+    el.style.setProperty("--ry", `${ry}deg`);
+    el.style.setProperty("--mx", `${px * 100}%`);
+    el.style.setProperty("--my", `${py * 100}%`);
+    el.style.setProperty("--shadow-x", `${(0.5 - px) * 24}px`);
+    el.style.setProperty("--shadow-y", `${(0.5 - py) * 24 + 14}px`);
+  };
+
+  const onLeave = () => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.setProperty("--rx", `0deg`);
+    el.style.setProperty("--ry", `0deg`);
+    el.style.setProperty("--shadow-x", `0px`);
+    el.style.setProperty("--shadow-y", `14px`);
+  };
+
+  return (
+    <div
+      ref={ref}
+      className={`tilt3d ${className}`}
+      onMouseMove={onMove}
+      onMouseLeave={onLeave}
+    >
+      <div className="tilt3d-inner">{children}</div>
+      <div className="tilt3d-spotlight" />
+    </div>
+  );
+}
+
 ===== Navbar.jsx =====
-import {Link,useNavigate} from "react-router-dom";import {useApp} from "../../context/AppContext";export default function Navbar(){const {user,logout,cartItems}=useApp(),navigate=useNavigate();return <nav className="navbar navbar-expand-lg bg-dark navbar-dark sticky-top"><div className="container"><Link className="navbar-brand fw-bold" to="/">ShopSphere</Link><button className="navbar-toggler" data-bs-toggle="collapse" data-bs-target="#nav"><span className="navbar-toggler-icon"/></button><div className="collapse navbar-collapse" id="nav"><ul className="navbar-nav me-auto"><li className="nav-item"><Link className="nav-link" to="/products">Products</Link></li>{user?.role==="USER"&&<><li className="nav-item"><Link className="nav-link" to="/orders">Orders</Link></li><li className="nav-item"><Link className="nav-link" to="/issues">Issues</Link></li></>}{user?.role==="VENDOR"&&<li className="nav-item"><Link className="nav-link" to="/vendor/dashboard">Vendor</Link></li>}{user?.role==="ADMIN"&&<li className="nav-item"><Link className="nav-link" to="/admin/dashboard">Admin</Link></li>}</ul><div className="d-flex gap-2 align-items-center">{user?.role==="USER"&&<Link className="btn btn-outline-light" to="/cart">Cart ({cartItems.length})</Link>}{user?<><Link className="btn btn-light" to="/profile">{user.name}</Link><button className="btn btn-outline-light" onClick={()=>{logout();navigate("/")}}>Logout</button></>:<><Link className="btn btn-outline-light" to="/vendor/register">Become a Vendor</Link><Link className="btn btn-primary" to="/login">Login</Link></>}</div></div></div></nav>}
+import { Link, useNavigate } from "react-router-dom";
+import { useApp } from "../../context/AppContext";
+export default function Navbar() {
+  const { user, logout, cartItems } = useApp(),
+    navigate = useNavigate();
+  return (
+    <nav className="navbar navbar-expand-lg bg-dark navbar-dark sticky-top">
+      <div className="container">
+        <Link className="navbar-brand fw-bold" to="/">
+          ShopSphere
+        </Link>
+        <button
+          className="navbar-toggler"
+          data-bs-toggle="collapse"
+          data-bs-target="#nav"
+        >
+          <span className="navbar-toggler-icon" />
+        </button>
+        <div className="collapse navbar-collapse" id="nav">
+          <ul className="navbar-nav me-auto">
+            <li className="nav-item">
+              <Link className="nav-link" to="/products">
+                Products
+              </Link>
+            </li>
+            {user?.role === "USER" && (
+              <>
+                <li className="nav-item">
+                  <Link className="nav-link" to="/orders">
+                    Orders
+                  </Link>
+                </li>
+                <li className="nav-item">
+                  <Link className="nav-link" to="/issues">
+                    Issues
+                  </Link>
+                </li>
+              </>
+            )}
+            {user?.role === "VENDOR" && (
+              <li className="nav-item">
+                <Link className="nav-link" to="/vendor/dashboard">
+                  Vendor
+                </Link>
+              </li>
+            )}
+            {user?.role === "ADMIN" && (
+              <li className="nav-item">
+                <Link className="nav-link" to="/admin/dashboard">
+                  Admin
+                </Link>
+              </li>
+            )}
+          </ul>
+          <div className="d-flex gap-2 align-items-center">
+            {user?.role === "USER" && (
+              <Link className="btn btn-outline-light" to="/cart">
+                Cart ({cartItems.length})
+              </Link>
+            )}
+            {user ? (
+              <>
+                <Link className="btn btn-light" to="/profile">
+                  {user.name}
+                </Link>
+                <button
+                  className="btn btn-outline-light"
+                  onClick={() => {
+                    logout();
+                    navigate("/");
+                  }}
+                >
+                  Logout
+                </button>
+              </>
+            ) : (
+              <>
+                <Link className="btn btn-outline-light" to="/vendor/register">
+                  Become a Vendor
+                </Link>
+                <Link className="btn btn-primary" to="/login">
+                  Login
+                </Link>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </nav>
+  );
+}
 
 ===== PortalLayout.jsx =====
 import RoleSidebar from "./RoleSidebar";export default function PortalLayout({type,children}){return <div className="container-fluid"><div className="row"><RoleSidebar type={type}/><main className="col-md-9 col-lg-10 portal-content">{children}</main></div></div>}
@@ -123,11 +260,11 @@ const labels={PLACED:"Order Placed",CONFIRMED:"Confirmed",PACKED:"Packed",DISPAT
 import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useApp } from "../../context/AppContext";
+import Tilt3D from "../../common/tilt3d";
 
 export default function ProductCard({ product }) {
   const { addToCart, user } = useApp();
   const [error, setError] = useState("");
-
   const add = async () => {
     try {
       setError("");
@@ -136,68 +273,121 @@ export default function ProductCard({ product }) {
       setError(e.message);
     }
   };
-
   return (
-    <div className="card h-100 card-hover">
-      <img
-        src={product.image}
-        className="card-img-top product-img"
-        alt={product.name}
-      />
-
-      <div className="card-body d-flex flex-column">
-        <small className="text-muted">
-          {product.brand} · {product.category}
-        </small>
-
-        <h5 className="mt-1">{product.name}</h5>
-
-        <p className="small text-muted flex-grow-1">{product.description}</p>
-
-        <div className="d-flex justify-content-between">
-          <strong>₹{product.price.toLocaleString("en-IN")}</strong>
-          <div className="text-end">
-            <span className="badge text-bg-warning">
-              ★ {Number(product.rating || 0).toFixed(1)}
-            </span>
-
-            <div className="small text-muted">
-              {product.reviewCount || 0} reviews
+    <Tilt3D max={7}>
+      <div className="card h-100">
+        <img
+          src={product.image}
+          className="card-img-top product-img"
+          alt={product.name}
+        />
+        <div className="card-body d-flex flex-column">
+          <small className="text-muted">
+            {product.brand} · {product.category}
+          </small>
+          <h5 className="mt-1">{product.name}</h5>
+          <p className="small text-muted flex-grow-1">{product.description}</p>
+          <div className="d-flex justify-content-between align-items-center">
+            <strong className="price fs-5">
+              ₹{product.price.toLocaleString("en-IN")}
+            </strong>
+            <div className="text-end">
+              <span className="badge text-bg-warning">
+                ★ {Number(product.rating || 0).toFixed(1)}
+              </span>
+              <div className="small text-muted">
+                {product.reviewCount || 0} reviews
+              </div>
             </div>
           </div>
-        </div>
-
-        <small className={product.stock ? "text-success" : "text-danger"}>
-          {product.stock ? `In stock (${product.stock})` : "Out of stock"}
-        </small>
-
-        {error && <small className="text-danger mt-1">{error}</small>}
-
-        <div className="d-flex gap-2 mt-2">
-          <Link
-            className="btn btn-outline-primary flex-grow-1"
-            to={`/products/${product.id}`}
-          >
-            View
-          </Link>
-
-          {user?.role === "USER" && (
-            <button
-              className="btn btn-primary"
-              disabled={!product.stock}
-              onClick={add}
+          <small className={product.stock ? "text-success" : "text-danger"}>
+            {product.stock ? `In stock (${product.stock})` : "Out of stock"}
+          </small>
+          {error && <small className="text-danger mt-1">{error}</small>}
+          <div className="d-flex gap-2 mt-2">
+            <Link
+              className="btn btn-outline-primary flex-grow-1"
+              to={`/products/${product.id}`}
             >
-              Add
-            </button>
-          )}
+              View
+            </Link>
+            {user?.role === "USER" && (
+              <button
+                className="btn btn-primary"
+                disabled={!product.stock}
+                onClick={add}
+              >
+                Add
+              </button>
+            )}
+          </div>
         </div>
       </div>
-    </div>
+    </Tilt3D>
   );
 }
 
 ===== ProductQA.jsx =====
-export default function ProductQA() {
+import { useState } from "react";
+
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:5001/api";
+
+export default function ProductQA({ productId }) {
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const askQuestion = async () => {
+    const trimmedQuestion = question.trim();
+
+    if (!trimmedQuestion) {
+      setError("Please enter a question.");
+      return;
+    }
+
+    if (trimmedQuestion.length < 2) {
+      setError("Question must contain at least 2 characters.");
+      return;
+    }
+
+    setLoading(true);
+    setError("");
+    setAnswer("");
+
+    try {
+      const response = await fetch(`${API_URL}/products/${productId}/qa`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          question: trimmedQuestion,
+        }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Failed to get an answer.");
+      }
+
+      setAnswer(data.data.answer);
+    } catch (err) {
+      console.error("Product Q&A error:", err);
+      setError(err.message || "Something went wrong.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleKeyDown = (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      askQuestion();
+    }
+  };
+
   return (
     <div className="card bg-light border-0 mt-3">
       <div className="card-body">
@@ -205,14 +395,56 @@ export default function ProductQA() {
           <i className="bi bi-stars me-2" />
           Product Q&A
         </h5>
-        <input
+
+        <textarea
           className="form-control mb-2"
+          rows="2"
           placeholder="Ask something about this product..."
+          value={question}
+          onChange={(e) => setQuestion(e.target.value)}
+          onKeyDown={handleKeyDown}
+          disabled={loading}
         />
-        <button className="btn btn-primary">Ask AI</button>
-        <div className="small text-muted mt-2">
-          RAG-powered Q&A placeholder; connect the backend later.
-        </div>
+
+        <button
+          className="btn btn-primary"
+          onClick={askQuestion}
+          disabled={loading || !question.trim()}
+        >
+          {loading ? (
+            <>
+              <span
+                className="spinner-border spinner-border-sm me-2"
+                role="status"
+              />
+              Thinking...
+            </>
+          ) : (
+            <>
+              <i className="bi bi-stars me-2" />
+              Ask AI
+            </>
+          )}
+        </button>
+
+        {error && <div className="alert alert-danger mt-3 mb-0">{error}</div>}
+
+        {answer && (
+          <div className="mt-3">
+            <div className="fw-semibold mb-1">AI Answer</div>
+
+            <div className="card">
+              <div className="card-body">{answer}</div>
+            </div>
+          </div>
+        )}
+
+        {!answer && !error && !loading && (
+          <div className="small text-muted mt-2">
+            Ask about the product's features, specifications, reviews, price, or
+            other information available in the product data.
+          </div>
+        )}
       </div>
     </div>
   );
@@ -403,6 +635,13 @@ const normalizeProduct = (p) => ({
   ...p,
   id: p._id || p.id,
   image: p.imageUrl || p.image || "",
+  vendor: p.vendor
+    ? {
+        ...p.vendor,
+        id: p.vendor._id || p.vendor.id,
+        userId: p.vendor.userId?._id || p.vendor.userId,
+      }
+    : null,
 });
 
 const normalizeUser = (u) => ({
@@ -1550,9 +1789,11 @@ export default function ProductDetails() {
   const { id } = useParams();
   const nav = useNavigate();
 
-  const { products, vendors, reviews, orders, addToCart, user } = useApp();
+  const { products, reviews, orders, addToCart, user } = useApp();
 
   const p = products.find((x) => String(x.id) === String(id));
+
+  const vendor = p?.vendor;
   const [qty, setQty] = useState(1);
 
   if (!p) {
@@ -1562,8 +1803,6 @@ export default function ProductDetails() {
       </div>
     );
   }
-
-  const vendor = vendors.find((v) => v.userId === p.vendorId);
 
   const mine = reviews.filter((r) => r.productId === p.id);
 
@@ -1666,7 +1905,7 @@ export default function ProductDetails() {
             </div>
           </div>
 
-          <ProductQA />
+          <ProductQA productId={p.id} />
         </div>
       </div>
 

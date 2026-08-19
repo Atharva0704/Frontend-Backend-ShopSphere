@@ -1,4 +1,5 @@
 const { Chroma } = require("@langchain/community/vectorstores/chroma");
+
 const embeddings = require("./embeddings");
 
 let vectorStore = null;

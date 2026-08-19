@@ -2,8 +2,10 @@ const Review = require("../models/Review");
 const Product = require("../models/Product");
 const Order = require("../models/Order");
 const OrderItem = require("../models/OrderItem");
-const { ok, fail } = require("../utils/apiResponse");
 const mongoose = require("mongoose");
+
+const { ok, fail } = require("../utils/apiResponse");
+const { ingestProduct } = require("../rag/ingest");
 
 async function listForProduct(req, res) {
   const reviews = await Review.find({
@@ -39,6 +41,7 @@ async function create(req, res) {
     return fail(res, "Review must contain at least 2 characters.", 400);
   }
 
+  // Find delivered orders belonging to this user.
   const deliveredOrders = await Order.find({
     userId: req.user._id,
     status: "DELIVERED",
@@ -52,6 +55,7 @@ async function create(req, res) {
     );
   }
 
+  // Check whether the user actually purchased this product.
   const purchased = await OrderItem.exists({
     orderId: { $in: deliveredOrders },
     productId: product._id,
@@ -65,6 +69,7 @@ async function create(req, res) {
     );
   }
 
+  // One review per user per product.
   const existing = await Review.exists({
     productId: product._id,
     userId: req.user._id,
@@ -75,6 +80,7 @@ async function create(req, res) {
   }
 
   try {
+    // Create review.
     const created = await Review.create({
       productId: product._id,
       userId: req.user._id,
@@ -82,7 +88,12 @@ async function create(req, res) {
       review: review.trim(),
     });
 
+    // Update product rating/review count.
     await recalculateRating(product._id);
+
+    // IMPORTANT:
+    // Rebuild this product's RAG document immediately.
+    await ingestProduct(product._id);
 
     const populated = await Review.findById(created._id)
       .populate("userId", "name")
@@ -129,7 +140,12 @@ async function update(req, res) {
 
   await existing.save();
 
+  // Recalculate product rating.
   await recalculateRating(existing.productId);
+
+  // IMPORTANT:
+  // Update RAG immediately.
+  await ingestProduct(existing.productId);
 
   const populated = await Review.findById(existing._id)
     .populate("userId", "name")
@@ -153,7 +169,15 @@ async function remove(req, res) {
     return fail(res, "Review not found.", 404);
   }
 
-  await recalculateRating(review.productId);
+  // Save product ID before deleting/recalculating.
+  const productId = review.productId;
+
+  // Recalculate rating.
+  await recalculateRating(productId);
+
+  // IMPORTANT:
+  // Rebuild RAG document so the deleted review disappears.
+  await ingestProduct(productId);
 
   ok(res, null, "Review deleted successfully.");
 }

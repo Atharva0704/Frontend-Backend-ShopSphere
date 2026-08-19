@@ -11,12 +11,12 @@ const PORT = process.env.PORT || 5000;
     // 1. Connect to MongoDB
     await connectDB();
 
-    // 2. Ingest products into Chroma
+    // 2. Initial RAG ingestion
     console.log("Starting product RAG ingestion...");
     await ingestProducts();
     console.log("Product RAG ingestion completed.");
 
-    // 3. Start Express server
+    // 3. Start Express
     app.listen(PORT, () => {
       console.log(`ShopSphere API running on http://localhost:${PORT}`);
     });
