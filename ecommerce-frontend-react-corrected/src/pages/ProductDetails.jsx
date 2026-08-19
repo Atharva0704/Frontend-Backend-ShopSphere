@@ -124,7 +124,7 @@ export default function ProductDetails() {
             </div>
           </div>
 
-          <ProductQA />
+          <ProductQA productId={p.id} />
         </div>
       </div>
 
