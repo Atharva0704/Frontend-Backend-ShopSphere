@@ -362,64 +362,185 @@ const Product = require("../models/Product");
 const { ok, fail } = require("../utils/apiResponse");
 
 async function getCart(req, res) {
-  const items = await CartItem.find({ userId: req.user._id }).populate("productId").lean();
-  const mapped = items.map(i => ({
-    id: i._id,
-    productId: i.productId._id,
-    quantity: i.quantity,
-    product: i.productId,
-    subtotal: i.productId.price * i.quantity
-  }));
-  const total = mapped.reduce((sum, i) => sum + i.subtotal, 0);
-  ok(res, { items: mapped, total });
+  const items = await CartItem.find({
+    userId: req.user._id,
+  })
+    .populate("productId")
+    .lean();
+
+  const mapped = items.map((item) => {
+    const product = item.productId;
+
+    // Product was deleted after being added to cart
+    if (!product) {
+      return {
+        id: item._id,
+        productId: item.productId,
+        quantity: item.quantity,
+        product: null,
+        subtotal: 0,
+        available: false,
+        outOfStock: true,
+        insufficientStock: false,
+        availableStock: 0,
+        warning: "This product is no longer available.",
+      };
+    }
+
+    const availableStock = product.stock;
+    const outOfStock = availableStock === 0;
+    const insufficientStock =
+      availableStock > 0 && item.quantity > availableStock;
+
+    const available = !outOfStock && !insufficientStock;
+
+    return {
+      id: item._id,
+      productId: product._id,
+      quantity: item.quantity,
+      product,
+      subtotal: available ? product.price * item.quantity : 0,
+
+      // Important frontend flags
+      available,
+      outOfStock,
+      insufficientStock,
+      availableStock,
+
+      warning: outOfStock
+        ? "This product is out of stock."
+        : insufficientStock
+          ? `Only ${availableStock} item(s) are available.`
+          : null,
+    };
+  });
+
+  const unavailableItems = mapped.filter((item) => !item.available);
+
+  const availableItems = mapped.filter((item) => item.available);
+
+  const total = availableItems.reduce((sum, item) => sum + item.subtotal, 0);
+
+  ok(res, {
+    items: mapped,
+    total,
+
+    // Useful for frontend
+    hasUnavailableItems: unavailableItems.length > 0,
+    unavailableCount: unavailableItems.length,
+    unavailableItems,
+  });
 }
 
 async function addItem(req, res) {
   const { productId, quantity = 1 } = req.body;
+
   const qty = Number(quantity);
-  if (!Number.isInteger(qty) || qty < 1) return fail(res, "Quantity must be a positive integer.");
+
+  if (!Number.isInteger(qty) || qty < 1) {
+    return fail(res, "Quantity must be a positive integer.");
+  }
 
   const product = await Product.findById(productId);
-  if (!product) return fail(res, "Product not found.", 404);
-  if (product.stock < qty) return fail(res, "Insufficient stock.", 409);
+
+  if (!product) {
+    return fail(res, "Product not found.", 404);
+  }
+
+  if (product.stock === 0) {
+    return fail(res, "Product is currently out of stock.", 409);
+  }
+
+  const existingItem = await CartItem.findOne({
+    userId: req.user._id,
+    productId,
+  });
+
+  const newQuantity = (existingItem?.quantity || 0) + qty;
+
+  if (newQuantity > product.stock) {
+    return fail(
+      res,
+      `Only ${product.stock} item(s) are available. You cannot add ${newQuantity} to the cart.`,
+      409,
+    );
+  }
 
   const item = await CartItem.findOneAndUpdate(
-    { userId: req.user._id, productId },
-    { $inc: { quantity: qty } },
-    { new: true, upsert: true, setDefaultsOnInsert: true }
+    {
+      userId: req.user._id,
+      productId,
+    },
+    {
+      $inc: {
+        quantity: qty,
+      },
+    },
+    {
+      new: true,
+      upsert: true,
+      setDefaultsOnInsert: true,
+    },
   );
-
-  if (item.quantity > product.stock) {
-    item.quantity = product.stock;
-    await item.save();
-  }
 
   ok(res, item, "Added to cart.");
 }
 
 async function updateItem(req, res) {
   const qty = Number(req.body.quantity);
-  if (!Number.isInteger(qty) || qty < 1) return removeItem(req, res);
 
-  const item = await CartItem.findOne({ _id: req.params.id, userId: req.user._id });
-  if (!item) return fail(res, "Cart item not found.", 404);
+  if (!Number.isInteger(qty) || qty < 1) {
+    return removeItem(req, res);
+  }
+
+  const item = await CartItem.findOne({
+    _id: req.params.id,
+    userId: req.user._id,
+  });
+
+  if (!item) {
+    return fail(res, "Cart item not found.", 404);
+  }
 
   const product = await Product.findById(item.productId);
-  if (!product) return fail(res, "Product no longer exists.", 404);
-  if (qty > product.stock) return fail(res, "Quantity exceeds available stock.", 409);
+
+  if (!product) {
+    return fail(res, "Product no longer exists.", 404);
+  }
+
+  if (product.stock === 0) {
+    return fail(res, "Product is currently out of stock.", 409);
+  }
+
+  if (qty > product.stock) {
+    return fail(res, `Only ${product.stock} item(s) are available.`, 409);
+  }
 
   item.quantity = qty;
   await item.save();
+
   ok(res, item, "Cart updated.");
 }
 
 async function removeItem(req, res) {
-  const item = await CartItem.findOneAndDelete({ _id: req.params.id, userId: req.user._id });
-  if (!item) return fail(res, "Cart item not found.", 404);
+  const item = await CartItem.findOneAndDelete({
+    _id: req.params.id,
+    userId: req.user._id,
+  });
+
+  if (!item) {
+    return fail(res, "Cart item not found.", 404);
+  }
+
   ok(res, null, "Cart item removed.");
 }
 
-module.exports = { getCart, addItem, updateItem, removeItem };
+module.exports = {
+  getCart,
+  addItem,
+  updateItem,
+  removeItem,
+};
 
 ===== issue.controller.js =====
 const CustomerIssue = require("../models/CustomerIssue");
@@ -532,87 +653,280 @@ const { VENDOR_NEXT_STATUS } = require("../utils/status");
 
 async function createOrder(req, res) {
   const { addressId } = req.body;
-  const address = await Address.findOne({
-    _id: addressId,
-    userId: req.user._id,
-  });
-  if (!address) return fail(res, "Delivery address not found.", 404);
 
-  const cart = await CartItem.find({ userId: req.user._id }).populate(
-    "productId",
-  );
-  if (!cart.length) return fail(res, "Cart is empty.", 400);
+  const session = await mongoose.startSession();
 
-  for (const item of cart) {
-    if (!item.productId)
-      return fail(res, "A cart product no longer exists.", 409);
-    if (item.quantity > item.productId.stock) {
-      return fail(res, `Insufficient stock for ${item.productId.name}.`, 409);
+  try {
+    session.startTransaction();
+
+    // --------------------------------------------------
+    // 1. Validate delivery address
+    // --------------------------------------------------
+
+    const address = await Address.findOne({
+      _id: addressId,
+      userId: req.user._id,
+    }).session(session);
+
+    if (!address) {
+      await session.abortTransaction();
+      return fail(res, "Delivery address not found.", 404);
     }
-  }
 
-  const totalAmount = cart.reduce(
-    (sum, item) => sum + item.quantity * item.productId.price,
-    0,
-  );
+    // --------------------------------------------------
+    // 2. Get current cart
+    // --------------------------------------------------
 
-  // For local MongoDB this works without a replica set. In production, wrap
-  // stock decrement + order creation in a MongoDB transaction.
-  const order = await Order.create({
-    userId: req.user._id,
-    addressId,
-    status: "PLACED",
-    totalAmount,
-    orderedAt: new Date(),
-    updatedAt: new Date(),
-  });
+    const cart = await CartItem.find({
+      userId: req.user._id,
+    })
+      .populate("productId")
+      .session(session);
 
-  const orderItems = [];
-  const history = [];
+    if (!cart.length) {
+      await session.abortTransaction();
+      return fail(res, "Cart is empty.", 400);
+    }
 
-  for (const item of cart) {
-    const product = item.productId;
-    const updated = await Product.findOneAndUpdate(
-      { _id: product._id, stock: { $gte: item.quantity } },
-      { $inc: { stock: -item.quantity } },
-      { new: true },
-    );
-    if (!updated) {
-      await Order.findByIdAndDelete(order._id);
-      await OrderItem.deleteMany({ orderId: order._id });
+    // --------------------------------------------------
+    // 3. IMPORTANT:
+    //    Re-check stock using the CURRENT database values.
+    //
+    //    This protects against:
+    //    User loads cart -> stock changes -> user orders
+    // --------------------------------------------------
+
+    const unavailableItems = [];
+
+    for (const item of cart) {
+      const product = item.productId;
+
+      // Product was deleted
+      if (!product) {
+        unavailableItems.push({
+          cartItemId: item._id,
+          productId: item.productId,
+          reason: "PRODUCT_NOT_FOUND",
+          message: "Product is no longer available.",
+        });
+
+        continue;
+      }
+
+      // Completely out of stock
+      if (product.stock === 0) {
+        unavailableItems.push({
+          cartItemId: item._id,
+          productId: product._id,
+          name: product.name,
+          requestedQuantity: item.quantity,
+          availableStock: 0,
+          reason: "OUT_OF_STOCK",
+          message: `${product.name} is out of stock.`,
+        });
+
+        continue;
+      }
+
+      // Not enough stock
+      if (item.quantity > product.stock) {
+        unavailableItems.push({
+          cartItemId: item._id,
+          productId: product._id,
+          name: product.name,
+          requestedQuantity: item.quantity,
+          availableStock: product.stock,
+          reason: "INSUFFICIENT_STOCK",
+          message: `Only ${product.stock} item(s) of ${product.name} are available.`,
+        });
+      }
+    }
+
+    // --------------------------------------------------
+    // 4. DO NOT PLACE PARTIAL ORDERS
+    //
+    //    If even ONE product is unavailable,
+    //    nothing is ordered.
+    // --------------------------------------------------
+
+    if (unavailableItems.length > 0) {
+      await session.abortTransaction();
+
       return fail(
         res,
-        `Stock changed while ordering ${product.name}. Please retry.`,
+        "Some items in your cart are no longer available. Please update your cart before placing the order.",
         409,
+        {
+          unavailableItems,
+        },
       );
     }
 
-    const orderItem = await OrderItem.create({
-      orderId: order._id,
-      productId: product._id,
-      vendorId: product.vendorId,
-      name: product.name,
-      quantity: item.quantity,
-      unitPrice: product.price,
-      vendorStatus: "PLACED",
-    });
+    // --------------------------------------------------
+    // 5. Calculate total
+    // --------------------------------------------------
 
-    orderItems.push(orderItem);
-    history.push({
-      orderId: order._id,
-      orderItemId: orderItem._id,
-      status: "PLACED",
-      updatedBy: req.user._id,
-      remarks: "Order placed",
-    });
+    const totalAmount = cart.reduce(
+      (sum, item) => sum + item.quantity * item.productId.price,
+      0,
+    );
+
+    // --------------------------------------------------
+    // 6. Create order
+    // --------------------------------------------------
+
+    const [order] = await Order.create(
+      [
+        {
+          userId: req.user._id,
+          addressId,
+          status: "PLACED",
+          totalAmount,
+          orderedAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+      { session },
+    );
+
+    const orderItems = [];
+    const history = [];
+
+    // --------------------------------------------------
+    // 7. Atomically decrement stock + create items
+    // --------------------------------------------------
+
+    for (const item of cart) {
+      const product = item.productId;
+
+      /*
+       * CRITICAL:
+       *
+       * stock: { $gte: item.quantity }
+       *
+       * means MongoDB itself checks the stock at the
+       * exact moment the update happens.
+       *
+       * If another customer purchased the product
+       * between our initial check and this update,
+       * this update fails.
+       */
+
+      const updatedProduct = await Product.findOneAndUpdate(
+        {
+          _id: product._id,
+          stock: {
+            $gte: item.quantity,
+          },
+        },
+        {
+          $inc: {
+            stock: -item.quantity,
+          },
+        },
+        {
+          new: true,
+          session,
+        },
+      );
+
+      // Stock changed while transaction was running
+      if (!updatedProduct) {
+        await session.abortTransaction();
+
+        return fail(
+          res,
+          `Stock changed while ordering "${product.name}". Please refresh your cart and try again.`,
+          409,
+          {
+            productId: product._id,
+            name: product.name,
+            requestedQuantity: item.quantity,
+          },
+        );
+      }
+
+      // ------------------------------------------------
+      // Create OrderItem
+      // ------------------------------------------------
+
+      const [orderItem] = await OrderItem.create(
+        [
+          {
+            orderId: order._id,
+            productId: product._id,
+            vendorId: product.vendorId,
+            name: product.name,
+            quantity: item.quantity,
+            unitPrice: product.price,
+            vendorStatus: "PLACED",
+          },
+        ],
+        { session },
+      );
+
+      orderItems.push(orderItem);
+
+      // ------------------------------------------------
+      // Create tracking history
+      // ------------------------------------------------
+
+      history.push({
+        orderId: order._id,
+        orderItemId: orderItem._id,
+        status: "PLACED",
+        updatedBy: req.user._id,
+        remarks: "Order placed",
+      });
+    }
+
+    // --------------------------------------------------
+    // 8. Insert all tracking history
+    // --------------------------------------------------
+
+    await OrderStatusHistory.insertMany(history, { session });
+
+    // --------------------------------------------------
+    // 9. Clear cart
+    // --------------------------------------------------
+
+    await CartItem.deleteMany(
+      {
+        userId: req.user._id,
+      },
+      { session },
+    );
+
+    // --------------------------------------------------
+    // 10. Commit EVERYTHING
+    // --------------------------------------------------
+
+    await session.commitTransaction();
+
+    // --------------------------------------------------
+    // 11. Return completed order
+    // --------------------------------------------------
+
+    const result = await getOrderObject(order._id, req.user);
+
+    return ok(res, result, "Order placed successfully.", 201);
+  } catch (error) {
+    // --------------------------------------------------
+    // Roll back EVERYTHING on unexpected error
+    // --------------------------------------------------
+
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    console.error("ORDER TRANSACTION FAILED:");
+    console.error(error);
+
+    throw error;
+  } finally {
+    await session.endSession();
   }
-
-  await OrderStatusHistory.insertMany(history);
-  await CartItem.deleteMany({ userId: req.user._id });
-
-  ok(res, await getOrderObject(order._id, req.user), "Order placed.", 201);
 }
-
 async function getOrderObject(orderId, requester) {
   const order = await Order.findById(orderId).populate("addressId").lean();
   if (!order) return null;
@@ -1027,8 +1341,10 @@ const Review = require("../models/Review");
 const Product = require("../models/Product");
 const Order = require("../models/Order");
 const OrderItem = require("../models/OrderItem");
-const { ok, fail } = require("../utils/apiResponse");
 const mongoose = require("mongoose");
+
+const { ok, fail } = require("../utils/apiResponse");
+const { ingestProduct } = require("../rag/ingest");
 
 async function listForProduct(req, res) {
   const reviews = await Review.find({
@@ -1064,6 +1380,7 @@ async function create(req, res) {
     return fail(res, "Review must contain at least 2 characters.", 400);
   }
 
+  // Find delivered orders belonging to this user.
   const deliveredOrders = await Order.find({
     userId: req.user._id,
     status: "DELIVERED",
@@ -1077,6 +1394,7 @@ async function create(req, res) {
     );
   }
 
+  // Check whether the user actually purchased this product.
   const purchased = await OrderItem.exists({
     orderId: { $in: deliveredOrders },
     productId: product._id,
@@ -1090,6 +1408,7 @@ async function create(req, res) {
     );
   }
 
+  // One review per user per product.
   const existing = await Review.exists({
     productId: product._id,
     userId: req.user._id,
@@ -1100,6 +1419,7 @@ async function create(req, res) {
   }
 
   try {
+    // Create review.
     const created = await Review.create({
       productId: product._id,
       userId: req.user._id,
@@ -1107,7 +1427,12 @@ async function create(req, res) {
       review: review.trim(),
     });
 
+    // Update product rating/review count.
     await recalculateRating(product._id);
+
+    // IMPORTANT:
+    // Rebuild this product's RAG document immediately.
+    await ingestProduct(product._id);
 
     const populated = await Review.findById(created._id)
       .populate("userId", "name")
@@ -1154,7 +1479,12 @@ async function update(req, res) {
 
   await existing.save();
 
+  // Recalculate product rating.
   await recalculateRating(existing.productId);
+
+  // IMPORTANT:
+  // Update RAG immediately.
+  await ingestProduct(existing.productId);
 
   const populated = await Review.findById(existing._id)
     .populate("userId", "name")
@@ -1178,7 +1508,15 @@ async function remove(req, res) {
     return fail(res, "Review not found.", 404);
   }
 
-  await recalculateRating(review.productId);
+  // Save product ID before deleting/recalculating.
+  const productId = review.productId;
+
+  // Recalculate rating.
+  await recalculateRating(productId);
+
+  // IMPORTANT:
+  // Rebuild RAG document so the deleted review disappears.
+  await ingestProduct(productId);
 
   ok(res, null, "Review deleted successfully.");
 }
@@ -1702,29 +2040,39 @@ const Review = require("../models/Review");
 
 const { getVectorStore } = require("./vectorStore");
 
-async function buildProductDocuments() {
-  const products = await Product.find().lean();
+/**
+ * Build a single RAG document for one product.
+ *
+ * This includes:
+ * - Product information
+ * - Vendor information
+ * - Current reviews
+ */
+async function buildProductDocument(productId) {
+  const product = await Product.findById(productId).lean();
 
-  const documents = [];
+  if (!product) {
+    throw new Error(`Product ${productId} not found.`);
+  }
 
-  for (const product of products) {
-    const vendor = await Vendor.findOne({
-      userId: product.vendorId,
-    }).lean();
+  const vendor = await Vendor.findOne({
+    userId: product.vendorId,
+  }).lean();
 
-    const reviews = await Review.find({
-      productId: product._id,
-    })
-      .populate("userId", "name")
-      .lean();
+  const reviews = await Review.find({
+    productId: product._id,
+  })
+    .populate("userId", "name")
+    .sort({ createdAt: -1 })
+    .lean();
 
-    const reviewText = reviews.length
-      ? reviews
-          .map((r) => `Rating: ${r.rating}/5\nReview: ${r.review}`)
-          .join("\n\n")
-      : "No reviews available.";
+  const reviewText = reviews.length
+    ? reviews
+        .map((r) => `Rating: ${r.rating}/5\nReview: ${r.review}`)
+        .join("\n\n")
+    : "No reviews available.";
 
-    const content = `
+  const content = `
 Product Name: ${product.name}
 Brand: ${product.brand}
 Category: ${product.category}
@@ -1743,40 +2091,92 @@ Customer Reviews:
 ${reviewText}
 `;
 
-    documents.push(
-      new Document({
-        pageContent: content,
-        metadata: {
-          productId: product._id.toString(),
-          type: "product",
-          name: product.name,
-          brand: product.brand,
-          category: product.category,
-        },
-      }),
-    );
-  }
-
-  return documents;
+  return new Document({
+    pageContent: content,
+    metadata: {
+      productId: product._id.toString(),
+      type: "product",
+      name: product.name,
+      brand: product.brand,
+      category: product.category,
+    },
+  });
 }
 
-async function ingestProducts() {
-  const documents = await buildProductDocuments();
+/**
+ * Stable Chroma ID for a product.
+ *
+ * Every product gets exactly one vector.
+ */
+function productDocumentId(productId) {
+  return `product-${productId.toString()}`;
+}
 
+/**
+ * Re-index ONE product.
+ *
+ * This is the important function used after
+ * reviews are created/updated/deleted.
+ */
+async function ingestProduct(productId) {
   const vectorStore = await getVectorStore();
 
-  await vectorStore.addDocuments(documents);
+  const document = await buildProductDocument(productId);
 
-  console.log(`Indexed ${documents.length} ShopSphere products`);
+  const id = productDocumentId(productId);
+
+  // Remove the previous version of this product.
+  try {
+    await vectorStore.delete({
+      ids: [id],
+    });
+  } catch (error) {
+    console.log("No existing Chroma document to delete:", error.message);
+  }
+
+  // Add the fresh version.
+  await vectorStore.addDocuments([document], {
+    ids: [id],
+  });
+
+  console.log(`Re-indexed product ${productId} in Chroma`);
+
+  return document;
+}
+
+/**
+ * Re-index ALL products.
+ *
+ * Used during server startup / initial ingestion.
+ */
+async function ingestProducts() {
+  const products = await Product.find().select("_id").lean();
+
+  console.log(`Starting RAG ingestion for ${products.length} products...`);
+
+  for (const product of products) {
+    try {
+      await ingestProduct(product._id);
+    } catch (error) {
+      console.error(`Failed to ingest product ${product._id}:`, error);
+    }
+  }
+
+  console.log(`Indexed ${products.length} ShopSphere products`);
 }
 
 module.exports = {
+  buildProductDocument,
+  ingestProduct,
   ingestProducts,
+  productDocumentId,
 };
 
+===== prompt.js =====
 
 ===== vectorStore.js =====
 const { Chroma } = require("@langchain/community/vectorstores/chroma");
+
 const embeddings = require("./embeddings");
 
 let vectorStore = null;
@@ -2198,12 +2598,12 @@ const PORT = process.env.PORT || 5000;
     // 1. Connect to MongoDB
     await connectDB();
 
-    // 2. Ingest products into Chroma
+    // 2. Initial RAG ingestion
     console.log("Starting product RAG ingestion...");
     await ingestProducts();
     console.log("Product RAG ingestion completed.");
 
-    // 3. Start Express server
+    // 3. Start Express
     app.listen(PORT, () => {
       console.log(`ShopSphere API running on http://localhost:${PORT}`);
     });

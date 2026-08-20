@@ -12,13 +12,26 @@ const C = createContext(null);
 
 const normalizeProduct = (p) => ({
   ...p,
+
   id: p._id || p.id,
+
+  vendorId:
+    p.vendorId?._id ||
+    p.vendorId?.id ||
+    p.vendorId ||
+    p.vendor?.userId?._id ||
+    p.vendor?.userId ||
+    p.vendor?._id ||
+    p.vendor?.id ||
+    null,
+
   image: p.imageUrl || p.image || "",
+
   vendor: p.vendor
     ? {
         ...p.vendor,
         id: p.vendor._id || p.vendor.id,
-        userId: p.vendor.userId?._id || p.vendor.userId,
+        userId: p.vendor.userId?._id || p.vendor.userId || p.vendor.userId?.id,
       }
     : null,
 });

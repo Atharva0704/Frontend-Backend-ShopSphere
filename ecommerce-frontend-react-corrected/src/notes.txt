@@ -245,16 +245,91 @@ export default function Navbar() {
 }
 
 ===== PortalLayout.jsx =====
-import RoleSidebar from "./RoleSidebar";export default function PortalLayout({type,children}){return <div className="container-fluid"><div className="row"><RoleSidebar type={type}/><main className="col-md-9 col-lg-10 portal-content">{children}</main></div></div>}
+import RoleSidebar from "./RoleSidebar";
+export default function PortalLayout({ type, children }) {
+  return (
+    <div className="container-fluid">
+      <div className="row">
+        <RoleSidebar type={type} />
+        <main className="col-md-9 col-lg-10 portal-content">{children}</main>
+      </div>
+    </div>
+  );
+}
 
 ===== ProtectedRoute.jsx =====
-import {Navigate,Outlet} from "react-router-dom";import {useApp} from "../../context/AppContext";export default function ProtectedRoute({roles}){const {user}=useApp();if(!user)return <Navigate to="/login" replace/>;if(roles&&!roles.includes(user.role))return <Navigate to="/" replace/>;return <Outlet/>}
+import { Navigate, Outlet } from "react-router-dom";
+import { useApp } from "../../context/AppContext";
+export default function ProtectedRoute({ roles }) {
+  const { user } = useApp();
+  if (!user) return <Navigate to="/login" replace />;
+  if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />;
+  return <Outlet />;
+}
 
 ===== RoleSidebar.jsx =====
-import {NavLink} from "react-router-dom";export default function RoleSidebar({type}){const vendor=[["/vendor/dashboard","Dashboard","speedometer2"],["/vendor/products","Products","box-seam"],["/vendor/orders","Orders","receipt"],["/vendor/issues","Issues","chat-left-text"],["/vendor/profile","Profile","person"]],admin=[["/admin/dashboard","Dashboard","speedometer2"],["/admin/vendors","Vendors","shop"],["/admin/users","Users","people"],["/admin/orders","Orders","receipt"],["/admin/reviews","Reviews","star"],["/admin/issues","Issues","chat-left-text"]];return <aside className="col-md-3 col-lg-2 bg-white border-end sidebar p-3"><h6 className="text-uppercase text-muted mb-3">{type} portal</h6><div className="nav nav-pills flex-column gap-1">{(type==="vendor"?vendor:admin).map(([to,label,icon])=><NavLink key={to} to={to} className={({isActive})=>`nav-link ${isActive?"active":"text-dark"}`}><i className={`bi bi-${icon} me-2`}/>{label}</NavLink>)}</div></aside>}
+import { NavLink } from "react-router-dom";
+export default function RoleSidebar({ type }) {
+  const vendor = [
+      ["/vendor/dashboard", "Dashboard", "speedometer2"],
+      ["/vendor/products", "Products", "box-seam"],
+      ["/vendor/orders", "Orders", "receipt"],
+      ["/vendor/issues", "Issues", "chat-left-text"],
+      ["/vendor/profile", "Profile", "person"],
+    ],
+    admin = [
+      ["/admin/dashboard", "Dashboard", "speedometer2"],
+      ["/admin/vendors", "Vendors", "shop"],
+      ["/admin/users", "Users", "people"],
+      ["/admin/orders", "Orders", "receipt"],
+      ["/admin/reviews", "Reviews", "star"],
+      ["/admin/issues", "Issues", "chat-left-text"],
+    ];
+  return (
+    <aside className="col-md-3 col-lg-2 bg-white border-end sidebar p-3">
+      <h6 className="text-uppercase text-muted mb-3">{type} portal</h6>
+      <div className="nav nav-pills flex-column gap-1">
+        {(type === "vendor" ? vendor : admin).map(([to, label, icon]) => (
+          <NavLink
+            key={to}
+            to={to}
+            className={({ isActive }) =>
+              `nav-link ${isActive ? "active" : "text-dark"}`
+            }
+          >
+            <i className={`bi bi-${icon} me-2`} />
+            {label}
+          </NavLink>
+        ))}
+      </div>
+    </aside>
+  );
+}
 
 ===== OrderTracking.jsx =====
-const labels={PLACED:"Order Placed",CONFIRMED:"Confirmed",PACKED:"Packed",DISPATCHED:"Dispatched",OUT_FOR_DELIVERY:"Out for Delivery",DELIVERED:"Delivered",CANCELLED:"Cancelled",RETURNED:"Returned"};export default function OrderTracking({item}){return <div className="timeline">{(item?.tracking||[]).map((e,i)=><div className="timeline-item active" key={i}><div className="fw-semibold">{labels[e.status]||e.status}</div><div className="small text-muted">{e.date}</div><div className="small">{e.remarks}</div></div>)}</div>}
+const labels = {
+  PLACED: "Order Placed",
+  CONFIRMED: "Confirmed",
+  PACKED: "Packed",
+  DISPATCHED: "Dispatched",
+  OUT_FOR_DELIVERY: "Out for Delivery",
+  DELIVERED: "Delivered",
+  CANCELLED: "Cancelled",
+  RETURNED: "Returned",
+};
+export default function OrderTracking({ item }) {
+  return (
+    <div className="timeline">
+      {(item?.tracking || []).map((e, i) => (
+        <div className="timeline-item active" key={i}>
+          <div className="fw-semibold">{labels[e.status] || e.status}</div>
+          <div className="small text-muted">{e.date}</div>
+          <div className="small">{e.remarks}</div>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 ===== ProductCard.jsx =====
 import { Link } from "react-router-dom";
