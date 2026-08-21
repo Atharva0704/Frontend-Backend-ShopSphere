@@ -41,7 +41,7 @@ export default function Products() {
   };
   return (
     <div className="container py-4">
-      <div className="row g-4">
+      <div className="row g-4 product-grid">
         <div className="col-lg-3">
           <div className="card">
             <div className="card-body">

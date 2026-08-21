@@ -5,7 +5,13 @@ const helmet = require("helmet");
 const morgan = require("morgan");
 const rateLimit = require("express-rate-limit");
 
+const path = require("path");
+
+console.log("ROUTES RESOLVE TO:", require.resolve("./routes"));
+
 const routes = require("./routes");
+const paymentController = require("./controllers/payment.controller");
+
 const { notFound, errorHandler } = require("./middleware/error");
 
 const app = express();
@@ -20,7 +26,17 @@ app.use(
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization"],
-  })
+  }),
+);
+
+// --------------------------------------------------
+// Stripe webhook MUST come BEFORE express.json()
+// --------------------------------------------------
+
+app.post(
+  "/api/payments/webhook",
+  express.raw({ type: "application/json" }),
+  paymentController.stripeWebhook,
 );
 
 // Body parsing
@@ -28,19 +44,17 @@ app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: true }));
 
 // Logging
-app.use(
-  morgan(process.env.NODE_ENV === "production" ? "combined" : "dev")
-);
+app.use(morgan(process.env.NODE_ENV === "production" ? "combined" : "dev"));
 
 // Rate limiting
 app.use(
   "/api",
   rateLimit({
     windowMs: 15 * 60 * 1000,
-    limit: 300,
+    limit: 3000,
     standardHeaders: true,
     legacyHeaders: false,
-  })
+  }),
 );
 
 // Health check
@@ -53,23 +67,40 @@ app.get("/api/health", (req, res) => {
 });
 
 // API routes
+// API routes
 app.use("/api", routes);
+
+app.post("/api/payment-debug", (req, res) => {
+  console.log("🔥 PAYMENT DEBUG ROUTE HIT");
+  res.json({
+    success: true,
+    message: "app.js payment debug route works",
+  });
+});
 
 // Error handling
 app.use(notFound);
 app.use(errorHandler);
 
 module.exports = app;
+
 ===== db.js =====
 const mongoose = require("mongoose");
 
 async function connectDB() {
   const uri = process.env.MONGODB_URI;
-  if (!uri) throw new Error("MONGODB_URI is not configured");
+
+  if (!uri) {
+    throw new Error("MONGODB_URI is not configured");
+  }
 
   mongoose.set("strictQuery", true);
+
   await mongoose.connect(uri);
-  console.log(`MongoDB connected: ${mongoose.connection.host}/${mongoose.connection.name}`);
+
+  console.log(
+    `MongoDB connected: ${mongoose.connection.host}/${mongoose.connection.name}`,
+  );
 }
 
 module.exports = connectDB;
@@ -362,73 +393,70 @@ const Product = require("../models/Product");
 const { ok, fail } = require("../utils/apiResponse");
 
 async function getCart(req, res) {
-  const items = await CartItem.find({
-    userId: req.user._id,
-  })
+  const items = await CartItem.find({ userId: req.user._id })
     .populate("productId")
     .lean();
 
   const mapped = items.map((item) => {
     const product = item.productId;
 
-    // Product was deleted after being added to cart
+    // Product was deleted
     if (!product) {
       return {
         id: item._id,
-        productId: item.productId,
+        productId: null,
         quantity: item.quantity,
         product: null,
         subtotal: 0,
-        available: false,
-        outOfStock: true,
-        insufficientStock: false,
         availableStock: 0,
-        warning: "This product is no longer available.",
+        available: false,
+        status: "PRODUCT_UNAVAILABLE",
       };
     }
 
     const availableStock = product.stock;
-    const outOfStock = availableStock === 0;
-    const insufficientStock =
-      availableStock > 0 && item.quantity > availableStock;
+    const available = availableStock >= item.quantity;
 
-    const available = !outOfStock && !insufficientStock;
+    let status = "AVAILABLE";
+
+    if (availableStock === 0) {
+      status = "OUT_OF_STOCK";
+    } else if (availableStock < item.quantity) {
+      status = "INSUFFICIENT_STOCK";
+    }
 
     return {
       id: item._id,
       productId: product._id,
       quantity: item.quantity,
       product,
-      subtotal: available ? product.price * item.quantity : 0,
-
-      // Important frontend flags
-      available,
-      outOfStock,
-      insufficientStock,
+      subtotal: available
+        ? product.price * item.quantity
+        : product.price * Math.min(item.quantity, availableStock),
       availableStock,
-
-      warning: outOfStock
-        ? "This product is out of stock."
-        : insufficientStock
-          ? `Only ${availableStock} item(s) are available.`
-          : null,
+      available,
+      status,
     };
   });
 
-  const unavailableItems = mapped.filter((item) => !item.available);
-
   const availableItems = mapped.filter((item) => item.available);
 
-  const total = availableItems.reduce((sum, item) => sum + item.subtotal, 0);
+  const unavailableItems = mapped.filter((item) => !item.available);
+
+  const total = availableItems.reduce(
+    (sum, item) => sum + item.product.price * item.quantity,
+    0,
+  );
 
   ok(res, {
     items: mapped,
+    availableItems,
+    unavailableItems,
     total,
 
-    // Useful for frontend
     hasUnavailableItems: unavailableItems.length > 0,
-    unavailableCount: unavailableItems.length,
-    unavailableItems,
+
+    canPlaceOrder: availableItems.length > 0,
   });
 }
 
@@ -448,7 +476,7 @@ async function addItem(req, res) {
   }
 
   if (product.stock === 0) {
-    return fail(res, "Product is currently out of stock.", 409);
+    return fail(res, "This product is currently out of stock.", 409);
   }
 
   const existingItem = await CartItem.findOne({
@@ -456,32 +484,36 @@ async function addItem(req, res) {
     productId,
   });
 
-  const newQuantity = (existingItem?.quantity || 0) + qty;
+  const newQuantity = existingItem ? existingItem.quantity + qty : qty;
 
   if (newQuantity > product.stock) {
     return fail(
       res,
-      `Only ${product.stock} item(s) are available. You cannot add ${newQuantity} to the cart.`,
+      `Only ${product.stock} unit(s) of ${product.name} are currently available.`,
       409,
     );
   }
 
-  const item = await CartItem.findOneAndUpdate(
-    {
-      userId: req.user._id,
-      productId,
-    },
-    {
-      $inc: {
+  const item = existingItem
+    ? await CartItem.findOneAndUpdate(
+        {
+          userId: req.user._id,
+          productId,
+        },
+        {
+          $set: {
+            quantity: newQuantity,
+          },
+        },
+        {
+          new: true,
+        },
+      )
+    : await CartItem.create({
+        userId: req.user._id,
+        productId,
         quantity: qty,
-      },
-    },
-    {
-      new: true,
-      upsert: true,
-      setDefaultsOnInsert: true,
-    },
-  );
+      });
 
   ok(res, item, "Added to cart.");
 }
@@ -508,12 +540,12 @@ async function updateItem(req, res) {
     return fail(res, "Product no longer exists.", 404);
   }
 
-  if (product.stock === 0) {
-    return fail(res, "Product is currently out of stock.", 409);
-  }
-
   if (qty > product.stock) {
-    return fail(res, `Only ${product.stock} item(s) are available.`, 409);
+    return fail(
+      res,
+      `Only ${product.stock} unit(s) are currently available.`,
+      409,
+    );
   }
 
   item.quantity = qty;
@@ -651,49 +683,55 @@ const Address = require("../models/Address");
 const { ok, fail } = require("../utils/apiResponse");
 const { VENDOR_NEXT_STATUS } = require("../utils/status");
 
-async function createOrder(req, res) {
-  const { addressId } = req.body;
+class OrderError extends Error {
+  constructor(message, status = 400, details = null) {
+    super(message);
+    this.name = "OrderError";
+    this.status = status;
+    this.details = details;
+  }
+}
 
+async function createOrderForUser({
+  userId,
+  addressId,
+  stripeSessionId = null,
+  stripePaymentIntentId = null,
+}) {
   const session = await mongoose.startSession();
 
   try {
     session.startTransaction();
 
     // --------------------------------------------------
-    // 1. Validate delivery address
+    // 1. Validate address
     // --------------------------------------------------
 
     const address = await Address.findOne({
       _id: addressId,
-      userId: req.user._id,
+      userId,
     }).session(session);
 
     if (!address) {
-      await session.abortTransaction();
-      return fail(res, "Delivery address not found.", 404);
+      throw new Error("Delivery address not found.");
     }
 
     // --------------------------------------------------
-    // 2. Get current cart
+    // 2. Get cart
     // --------------------------------------------------
 
     const cart = await CartItem.find({
-      userId: req.user._id,
+      userId,
     })
       .populate("productId")
       .session(session);
 
     if (!cart.length) {
-      await session.abortTransaction();
-      return fail(res, "Cart is empty.", 400);
+      throw new Error("Cart is empty.");
     }
 
     // --------------------------------------------------
-    // 3. IMPORTANT:
-    //    Re-check stock using the CURRENT database values.
-    //
-    //    This protects against:
-    //    User loads cart -> stock changes -> user orders
+    // 3. Validate stock
     // --------------------------------------------------
 
     const unavailableItems = [];
@@ -701,69 +739,51 @@ async function createOrder(req, res) {
     for (const item of cart) {
       const product = item.productId;
 
-      // Product was deleted
       if (!product) {
         unavailableItems.push({
-          cartItemId: item._id,
           productId: item.productId,
           reason: "PRODUCT_NOT_FOUND",
-          message: "Product is no longer available.",
         });
 
         continue;
       }
 
-      // Completely out of stock
       if (product.stock === 0) {
         unavailableItems.push({
-          cartItemId: item._id,
           productId: product._id,
           name: product.name,
           requestedQuantity: item.quantity,
           availableStock: 0,
           reason: "OUT_OF_STOCK",
-          message: `${product.name} is out of stock.`,
         });
 
         continue;
       }
 
-      // Not enough stock
       if (item.quantity > product.stock) {
         unavailableItems.push({
-          cartItemId: item._id,
           productId: product._id,
           name: product.name,
           requestedQuantity: item.quantity,
           availableStock: product.stock,
           reason: "INSUFFICIENT_STOCK",
-          message: `Only ${product.stock} item(s) of ${product.name} are available.`,
         });
       }
     }
 
-    // --------------------------------------------------
-    // 4. DO NOT PLACE PARTIAL ORDERS
-    //
-    //    If even ONE product is unavailable,
-    //    nothing is ordered.
-    // --------------------------------------------------
-
-    if (unavailableItems.length > 0) {
-      await session.abortTransaction();
-
-      return fail(
-        res,
-        "Some items in your cart are no longer available. Please update your cart before placing the order.",
-        409,
-        {
-          unavailableItems,
-        },
+    if (unavailableItems.length) {
+      const error = new Error(
+        "Some items in your cart are no longer available.",
       );
+
+      error.status = 409;
+      error.details = { unavailableItems };
+
+      throw error;
     }
 
     // --------------------------------------------------
-    // 5. Calculate total
+    // 4. Calculate total from DB
     // --------------------------------------------------
 
     const totalAmount = cart.reduce(
@@ -772,16 +792,38 @@ async function createOrder(req, res) {
     );
 
     // --------------------------------------------------
+    // 5. Prevent duplicate Stripe order
+    // --------------------------------------------------
+
+    if (stripeSessionId) {
+      const existingOrder = await Order.findOne({
+        stripeSessionId,
+      }).session(session);
+
+      if (existingOrder) {
+        await session.commitTransaction();
+        return existingOrder;
+      }
+    }
+
+    // --------------------------------------------------
     // 6. Create order
     // --------------------------------------------------
 
     const [order] = await Order.create(
       [
         {
-          userId: req.user._id,
+          userId,
           addressId,
           status: "PLACED",
           totalAmount,
+
+          paymentStatus: "PAID",
+          paymentMethod: "STRIPE_TEST",
+
+          stripeSessionId,
+          stripePaymentIntentId,
+
           orderedAt: new Date(),
           updatedAt: new Date(),
         },
@@ -789,28 +831,14 @@ async function createOrder(req, res) {
       { session },
     );
 
-    const orderItems = [];
     const history = [];
 
     // --------------------------------------------------
-    // 7. Atomically decrement stock + create items
+    // 7. Atomically decrement stock
     // --------------------------------------------------
 
     for (const item of cart) {
       const product = item.productId;
-
-      /*
-       * CRITICAL:
-       *
-       * stock: { $gte: item.quantity }
-       *
-       * means MongoDB itself checks the stock at the
-       * exact moment the update happens.
-       *
-       * If another customer purchased the product
-       * between our initial check and this update,
-       * this update fails.
-       */
 
       const updatedProduct = await Product.findOneAndUpdate(
         {
@@ -830,25 +858,15 @@ async function createOrder(req, res) {
         },
       );
 
-      // Stock changed while transaction was running
       if (!updatedProduct) {
-        await session.abortTransaction();
-
-        return fail(
-          res,
-          `Stock changed while ordering "${product.name}". Please refresh your cart and try again.`,
-          409,
-          {
-            productId: product._id,
-            name: product.name,
-            requestedQuantity: item.quantity,
-          },
+        const error = new Error(
+          `Stock changed while ordering "${product.name}".`,
         );
-      }
 
-      // ------------------------------------------------
-      // Create OrderItem
-      // ------------------------------------------------
+        error.status = 409;
+
+        throw error;
+      }
 
       const [orderItem] = await OrderItem.create(
         [
@@ -865,26 +883,22 @@ async function createOrder(req, res) {
         { session },
       );
 
-      orderItems.push(orderItem);
-
-      // ------------------------------------------------
-      // Create tracking history
-      // ------------------------------------------------
-
       history.push({
         orderId: order._id,
         orderItemId: orderItem._id,
         status: "PLACED",
-        updatedBy: req.user._id,
-        remarks: "Order placed",
+        updatedBy: userId,
+        remarks: "Payment successful. Order placed.",
       });
     }
 
     // --------------------------------------------------
-    // 8. Insert all tracking history
+    // 8. Tracking history
     // --------------------------------------------------
 
-    await OrderStatusHistory.insertMany(history, { session });
+    await OrderStatusHistory.insertMany(history, {
+      session,
+    });
 
     // --------------------------------------------------
     // 9. Clear cart
@@ -892,41 +906,51 @@ async function createOrder(req, res) {
 
     await CartItem.deleteMany(
       {
-        userId: req.user._id,
+        userId,
       },
-      { session },
+      {
+        session,
+      },
     );
 
     // --------------------------------------------------
-    // 10. Commit EVERYTHING
+    // 10. Commit
     // --------------------------------------------------
 
     await session.commitTransaction();
 
-    // --------------------------------------------------
-    // 11. Return completed order
-    // --------------------------------------------------
-
-    const result = await getOrderObject(order._id, req.user);
-
-    return ok(res, result, "Order placed successfully.", 201);
+    return await getOrderObject(order._id, {
+      _id: userId,
+      role: "USER",
+    });
   } catch (error) {
-    // --------------------------------------------------
-    // Roll back EVERYTHING on unexpected error
-    // --------------------------------------------------
-
     if (session.inTransaction()) {
       await session.abortTransaction();
     }
-
-    console.error("ORDER TRANSACTION FAILED:");
-    console.error(error);
 
     throw error;
   } finally {
     await session.endSession();
   }
 }
+
+async function createOrder(req, res) {
+  try {
+    const order = await createOrderForUser({
+      userId: req.user._id,
+      addressId: req.body.addressId,
+    });
+
+    return ok(res, order, "Order placed successfully.", 201);
+  } catch (error) {
+    if (error.status) {
+      return fail(res, error.message, error.status, error.details);
+    }
+
+    throw error;
+  }
+}
+
 async function getOrderObject(orderId, requester) {
   const order = await Order.findById(orderId).populate("addressId").lean();
   if (!order) return null;
@@ -1168,6 +1192,7 @@ async function adminList(req, res) {
 
 module.exports = {
   createOrder,
+  createOrderForUser,
   listMyOrders,
   getById,
   tracking,
@@ -1175,6 +1200,286 @@ module.exports = {
   vendorUpdateStatus,
   adminUpdateStatus,
   adminList,
+};
+
+===== payment.controller.js =====
+const stripe = require("../services/stripe.service");
+
+const CartItem = require("../models/CartItem");
+const Product = require("../models/Product");
+const Address = require("../models/Address");
+const Payment = require("../models/Payment");
+
+const { createOrderForUser } = require("./order.controller");
+
+const { ok, fail } = require("../utils/apiResponse");
+
+async function createCheckoutSession(req, res) {
+  try {
+    console.log("===== CREATE CHECKOUT SESSION =====");
+    console.log("User:", req.user?._id);
+    console.log("Email:", req.user?.email);
+    console.log("Body:", req.body);
+    console.log("STRIPE_SECRET_KEY exists:", !!process.env.STRIPE_SECRET_KEY);
+    console.log("FRONTEND_URL:", process.env.FRONTEND_URL);
+
+    const { addressId } = req.body;
+
+    const address = await Address.findOne({
+      _id: addressId,
+      userId: req.user._id,
+    });
+
+    if (!address) {
+      return fail(res, "Delivery address not found.", 404);
+    }
+
+    const cart = await CartItem.find({
+      userId: req.user._id,
+    })
+      .populate("productId")
+      .lean();
+
+    console.log("Cart items:", cart.length);
+
+    if (!cart.length) {
+      return fail(res, "Cart is empty.", 400);
+    }
+
+    for (const item of cart) {
+      const product = item.productId;
+
+      if (!product) {
+        return fail(res, "A product in your cart no longer exists.", 409);
+      }
+
+      if (product.stock < item.quantity) {
+        return fail(
+          res,
+          `Only ${product.stock} item(s) of ${product.name} are available.`,
+          409,
+        );
+      }
+    }
+
+    const lineItems = cart.map((item) => {
+      const product = item.productId;
+
+      return {
+        price_data: {
+          currency: "inr",
+          product_data: {
+            name: product.name,
+            description: product.description?.slice(0, 500) || undefined,
+          },
+          unit_amount: Math.round(product.price * 100),
+        },
+        quantity: item.quantity,
+      };
+    });
+
+    console.log("Stripe line items:", lineItems);
+    console.log("Creating Stripe Checkout Session...");
+
+    const checkoutSession = await stripe.checkout.sessions.create({
+      mode: "payment",
+      line_items: lineItems,
+      customer_email: req.user.email,
+
+      metadata: {
+        userId: req.user._id.toString(),
+        addressId: address._id.toString(),
+      },
+
+      success_url:
+        `${process.env.FRONTEND_URL}/payment/success` +
+        "?session_id={CHECKOUT_SESSION_ID}",
+
+      cancel_url: `${process.env.FRONTEND_URL}/payment/cancel`,
+
+      submit_type: "pay",
+      payment_method_types: ["card"],
+    });
+
+    console.log("Stripe session created:", checkoutSession.id);
+
+    const totalAmount = cart.reduce(
+      (sum, item) => sum + item.quantity * item.productId.price,
+      0,
+    );
+
+    await Payment.create({
+      userId: req.user._id,
+      addressId: address._id,
+      stripeSessionId: checkoutSession.id,
+      amount: totalAmount,
+      currency: "inr",
+      status: "PENDING",
+    });
+
+    console.log("Payment record created.");
+
+    return ok(res, {
+      sessionId: checkoutSession.id,
+      url: checkoutSession.url,
+    });
+  } catch (error) {
+    console.error("===== CHECKOUT SESSION ERROR =====");
+    console.error("Name:", error.name);
+    console.error("Message:", error.message);
+    console.error("Type:", error.type);
+    console.error("Code:", error.code);
+    console.error("Raw:", error.raw);
+    console.error("Stack:", error.stack);
+    console.error("=================================");
+
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Failed to create checkout session.",
+    });
+  }
+}
+
+async function stripeWebhook(req, res) {
+  const signature = req.headers["stripe-signature"];
+
+  let event;
+
+  try {
+    event = stripe.webhooks.constructEvent(
+      req.body,
+      signature,
+      process.env.STRIPE_WEBHOOK_SECRET,
+    );
+  } catch (error) {
+    console.error("Stripe webhook signature verification failed:");
+    console.error(error.message);
+
+    return res.status(400).send(`Webhook Error: ${error.message}`);
+  }
+
+  try {
+    switch (event.type) {
+      // ------------------------------------------------
+      // Successful Checkout payment
+      // ------------------------------------------------
+
+      case "checkout.session.completed": {
+        const checkoutSession = event.data.object;
+
+        if (checkoutSession.payment_status !== "paid") {
+          break;
+        }
+
+        const { userId, addressId } = checkoutSession.metadata || {};
+
+        if (!userId || !addressId) {
+          console.error("Stripe session missing metadata:", checkoutSession.id);
+
+          break;
+        }
+
+        // ----------------------------------------------
+        // Find payment
+        // ----------------------------------------------
+
+        const payment = await Payment.findOne({
+          stripeSessionId: checkoutSession.id,
+        });
+
+        if (!payment) {
+          console.error("Payment record not found:", checkoutSession.id);
+
+          break;
+        }
+
+        // ----------------------------------------------
+        // Idempotency
+        // ----------------------------------------------
+
+        if (payment.status === "PAID") {
+          console.log("Payment already processed:", checkoutSession.id);
+
+          break;
+        }
+
+        // ----------------------------------------------
+        // Mark payment paid
+        // ----------------------------------------------
+
+        payment.status = "PAID";
+        payment.stripePaymentIntentId = checkoutSession.payment_intent;
+
+        await payment.save();
+
+        // ----------------------------------------------
+        // Create actual ShopSphere order
+        // ----------------------------------------------
+
+        try {
+          const order = await createOrderForUser({
+            userId,
+            addressId,
+            stripeSessionId: checkoutSession.id,
+            stripePaymentIntentId: checkoutSession.payment_intent,
+          });
+
+          payment.orderId = order.id;
+          await payment.save();
+
+          console.log("ShopSphere order created:", order.id);
+        } catch (orderError) {
+          console.error(
+            "Payment succeeded but order creation failed:",
+            orderError,
+          );
+
+          // Don't pretend payment failed.
+          // Payment remains PAID and needs reconciliation.
+        }
+
+        break;
+      }
+
+      // ------------------------------------------------
+      // Async payment failure
+      // ------------------------------------------------
+
+      case "checkout.session.async_payment_failed": {
+        const checkoutSession = event.data.object;
+
+        await Payment.findOneAndUpdate(
+          {
+            stripeSessionId: checkoutSession.id,
+          },
+          {
+            status: "FAILED",
+          },
+        );
+
+        break;
+      }
+
+      default:
+        console.log(`Unhandled Stripe event: ${event.type}`);
+    }
+
+    return res.json({
+      received: true,
+    });
+  } catch (error) {
+    console.error("Stripe webhook processing error:", error);
+
+    return res.status(500).json({
+      success: false,
+      message: "Webhook processing failed.",
+    });
+  }
+}
+
+module.exports = {
+  createCheckoutSession,
+  stripeWebhook,
 };
 
 ===== product.controller.js =====
@@ -1773,14 +2078,82 @@ module.exports = mongoose.model("CustomerIssue", schema);
 ===== Order.js =====
 const mongoose = require("mongoose");
 
-const schema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, index: true },
-  addressId: { type: mongoose.Schema.Types.ObjectId, ref: "Address", required: true },
-  status: { type: String, enum: ["PLACED", "CONFIRMED", "PACKED", "DISPATCHED", "OUT_FOR_DELIVERY", "DELIVERED", "CANCELLED", "RETURNED"], default: "PLACED", index: true },
-  totalAmount: { type: Number, required: true, min: 0 },
-  orderedAt: { type: Date, default: Date.now },
-  updatedAt: { type: Date, default: Date.now }
-}, { timestamps: true });
+const schema = new mongoose.Schema(
+  {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
+
+    addressId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Address",
+      required: true,
+    },
+
+    status: {
+      type: String,
+      enum: [
+        "PLACED",
+        "CONFIRMED",
+        "PACKED",
+        "DISPATCHED",
+        "OUT_FOR_DELIVERY",
+        "DELIVERED",
+        "CANCELLED",
+        "RETURNED",
+      ],
+      default: "PLACED",
+      index: true,
+    },
+
+    totalAmount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    paymentStatus: {
+      type: String,
+      enum: ["PENDING", "PAID", "FAILED", "REFUNDED"],
+      default: "PAID",
+      index: true,
+    },
+
+    paymentMethod: {
+      type: String,
+      enum: ["STRIPE_TEST"],
+      default: "STRIPE_TEST",
+    },
+
+    stripeSessionId: {
+      type: String,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
+
+    stripePaymentIntentId: {
+      type: String,
+      default: null,
+    },
+
+    orderedAt: {
+      type: Date,
+      default: Date.now,
+    },
+
+    updatedAt: {
+      type: Date,
+      default: Date.now,
+    },
+  },
+  {
+    timestamps: true,
+  },
+);
 
 module.exports = mongoose.model("Order", schema);
 
@@ -1814,6 +2187,69 @@ const schema = new mongoose.Schema({
 schema.index({ orderItemId: 1, timestamp: 1 });
 
 module.exports = mongoose.model("OrderStatusHistory", schema);
+
+===== Payment.js =====
+const mongoose = require("mongoose");
+
+const schema = new mongoose.Schema(
+  {
+    userId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+      index: true,
+    },
+
+    addressId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Address",
+      required: true,
+    },
+
+    stripeSessionId: {
+      type: String,
+      required: true,
+      unique: true,
+      index: true,
+    },
+
+    stripePaymentIntentId: {
+      type: String,
+      default: null,
+      index: true,
+    },
+
+    amount: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+
+    currency: {
+      type: String,
+      default: "inr",
+    },
+
+    status: {
+      type: String,
+      enum: ["PENDING", "PAID", "FAILED", "CANCELLED"],
+      default: "PENDING",
+      index: true,
+    },
+
+    orderId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Order",
+      default: null,
+      index: true,
+    },
+  },
+  {
+    timestamps: true,
+  },
+);
+
+module.exports = mongoose.model("Payment", schema);
 
 ===== Product.js =====
 const mongoose = require("mongoose");
@@ -2261,12 +2697,28 @@ module.exports = router;
 ===== index.js =====
 const router = require("express").Router();
 
+console.log("========== MAIN ROUTER LOADED ==========");
+
+router.post("/debug", (req, res) => {
+  console.log("🔥 MAIN ROUTER DEBUG HIT");
+
+  res.json({
+    success: true,
+    message: "Main router works",
+  });
+});
+
 router.use("/auth", require("./auth.routes"));
 router.use("/users", require("./user.routes"));
 router.use("/products", require("./product.routes"));
 router.use("/addresses", require("./address.routes"));
 router.use("/cart", require("./cart.routes"));
 router.use("/orders", require("./order.routes"));
+
+console.log("MOUNTING PAYMENT ROUTES");
+
+router.use("/payments", require("./payment.routes"));
+
 router.use("/reviews", require("./review.routes"));
 router.use("/issues", require("./issue.routes"));
 router.use("/vendor", require("./vendor.routes"));
@@ -2328,6 +2780,32 @@ router.get(
   authorize("USER", "VENDOR", "ADMIN"),
   controller.tracking
 );
+module.exports = router;
+
+===== payment.routes.js =====
+const router = require("express").Router();
+
+const controller = require("../controllers/payment.controller");
+const { authenticate, authorize } = require("../middleware/auth");
+
+console.log("PAYMENT ROUTES LOADED");
+
+router.post("/debug", (req, res) => {
+  console.log("🔥 PAYMENT ROUTER DEBUG HIT");
+
+  res.json({
+    success: true,
+    message: "Payment router works",
+  });
+});
+
+router.post(
+  "/create-checkout-session",
+  authenticate,
+  authorize("USER"),
+  controller.createCheckoutSession,
+);
+
 module.exports = router;
 
 ===== product.routes.js =====
@@ -2704,6 +3182,13 @@ ANSWER:
 module.exports = {
   answerProductQuestion,
 };
+
+===== stripe.service.js =====
+const Stripe = require("stripe");
+
+const stripe = new Stripe(process.env.STRIPE_SECRET_KEY);
+
+module.exports = stripe;
 
 ===== apiResponse.js =====
 function ok(res, data, message = "OK", status = 200) {

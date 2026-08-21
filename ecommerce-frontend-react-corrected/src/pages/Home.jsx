@@ -23,7 +23,7 @@ export default function Home() {
           <h2>Popular Products</h2>
           <Link to="/products">View all</Link>
         </div>
-        <div className="row g-4">
+        <div className="row g-4 product-grid">
           {products.slice(0, 4).map((p) => (
             <div className="col-sm-6 col-lg-3" key={p.id}>
               <ProductCard product={p} />

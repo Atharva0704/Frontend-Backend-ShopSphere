@@ -16,7 +16,7 @@ export default function ProductCard({ product }) {
   };
   return (
     <Tilt3D max={7}>
-      <div className="card h-100">
+      <div className="card h-100 card-hover">
         <img
           src={product.image}
           className="card-img-top product-img"

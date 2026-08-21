@@ -9,33 +9,18 @@ import React, {
 import { api } from "../api/client";
 
 const C = createContext(null);
-
 const normalizeProduct = (p) => ({
   ...p,
-
   id: p._id || p.id,
-
-  vendorId:
-    p.vendorId?._id ||
-    p.vendorId?.id ||
-    p.vendorId ||
-    p.vendor?.userId?._id ||
-    p.vendor?.userId ||
-    p.vendor?._id ||
-    p.vendor?.id ||
-    null,
-
   image: p.imageUrl || p.image || "",
-
   vendor: p.vendor
     ? {
         ...p.vendor,
         id: p.vendor._id || p.vendor.id,
-        userId: p.vendor.userId?._id || p.vendor.userId || p.vendor.userId?.id,
+        userId: p.vendor.userId?._id || p.vendor.userId,
       }
     : null,
 });
-
 const normalizeUser = (u) => ({
   ...u,
   id: u._id || u.id,
@@ -526,6 +511,14 @@ export function AppProvider({ children }) {
     setReviews(allReviews.map(normalizeReview));
   }, [products]);
 
+  const createCheckoutSession = async (addressId) => {
+    const data = await api.post("/payments/create-checkout-session", {
+      addressId,
+    });
+
+    return data;
+  };
+
   const value = useMemo(
     () => ({
       user,
@@ -568,6 +561,7 @@ export function AppProvider({ children }) {
       deleteReview,
       loadProductReviews,
       deleteReview,
+      createCheckoutSession,
     }),
     [
       user,

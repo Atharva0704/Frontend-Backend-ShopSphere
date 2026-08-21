@@ -11,7 +11,8 @@ find /Users/atharvajeevannavar/ReactProj/ecommerce-frontend-react-corrected/src 
   echo
 done > /Users/atharvajeevannavar/ReactProj/ecommerce-frontend-react-corrected/src/notes.txt
 
-node -e "require('dotenv').config({path:'../.env'}); const bcrypt=require('bcryptjs'); const mongoose=require('mongoose'); const User=require('./models/User'); (async()=>{await mongoose.connect(process.env.MONGODB_URI); const passwordHash=await bcrypt.hash('admin123',12); const u=await User.findOneAndUpdate({email:'admin@example.com'},{name:'ShopSphere Admin',email:'admin@example.com',phone:'9876543200',passwordHash,role:'ADMIN',status:'ACTIVE'},{upsert:true,new:true,setDefaultsOnInsert:true}); console.log('ADMIN CREATED:',u.email,u.role); await mongoose.disconnect();})().catch(e=>{console.error(e);process.exit(1)})"
+stripe listen --forward-to localhost:5001/api/payments/webhook
+
 
 curl -i -X POST http://localhost:5001/api/auth/login \ -H "Content-Type: application/json" \ -d '{ "email": "admin@example.com", "password": "admin123" }'
 

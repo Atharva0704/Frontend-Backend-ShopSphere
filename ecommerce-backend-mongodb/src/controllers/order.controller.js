@@ -17,285 +17,262 @@ class OrderError extends Error {
   }
 }
 
-async function createOrder(req, res) {
-  const { addressId } = req.body;
-
+async function createOrderForUser({
+  userId,
+  addressId,
+  stripeSessionId = null,
+  stripePaymentIntentId = null,
+}) {
   const session = await mongoose.startSession();
 
   try {
-    let result;
+    session.startTransaction();
 
-    await session.withTransaction(async () => {
-      // ---------------------------------------------------------
-      // 1. Validate address
-      // ---------------------------------------------------------
-      const address = await Address.findOne({
-        _id: addressId,
-        userId: req.user._id,
-      }).session(session);
+    // --------------------------------------------------
+    // 1. Validate address
+    // --------------------------------------------------
 
-      if (!address) {
-        throw new OrderError("Delivery address not found.", 404);
+    const address = await Address.findOne({
+      _id: addressId,
+      userId,
+    }).session(session);
+
+    if (!address) {
+      throw new Error("Delivery address not found.");
+    }
+
+    // --------------------------------------------------
+    // 2. Get cart
+    // --------------------------------------------------
+
+    const cart = await CartItem.find({
+      userId,
+    })
+      .populate("productId")
+      .session(session);
+
+    if (!cart.length) {
+      throw new Error("Cart is empty.");
+    }
+
+    // --------------------------------------------------
+    // 3. Validate stock
+    // --------------------------------------------------
+
+    const unavailableItems = [];
+
+    for (const item of cart) {
+      const product = item.productId;
+
+      if (!product) {
+        unavailableItems.push({
+          productId: item.productId,
+          reason: "PRODUCT_NOT_FOUND",
+        });
+
+        continue;
       }
 
-      // ---------------------------------------------------------
-      // 2. Load cart
-      // ---------------------------------------------------------
-      const cart = await CartItem.find({
-        userId: req.user._id,
-      })
-        .populate("productId")
-        .session(session);
+      if (product.stock === 0) {
+        unavailableItems.push({
+          productId: product._id,
+          name: product.name,
+          requestedQuantity: item.quantity,
+          availableStock: 0,
+          reason: "OUT_OF_STOCK",
+        });
 
-      if (!cart.length) {
-        throw new OrderError("Cart is empty.", 400);
+        continue;
       }
 
-      // ---------------------------------------------------------
-      // 3. Separate valid and unavailable items
-      // ---------------------------------------------------------
-      const availableItems = [];
-      const unavailableItems = [];
-
-      for (const item of cart) {
-        const product = item.productId;
-
-        if (!product) {
-          unavailableItems.push({
-            cartItemId: item._id,
-            productId: null,
-            name: "Unknown product",
-            requestedQuantity: item.quantity,
-            availableStock: 0,
-            reason: "PRODUCT_UNAVAILABLE",
-          });
-
-          continue;
-        }
-
-        if (product.stock === 0) {
-          unavailableItems.push({
-            cartItemId: item._id,
-            productId: product._id,
-            name: product.name,
-            requestedQuantity: item.quantity,
-            availableStock: 0,
-            reason: "OUT_OF_STOCK",
-          });
-
-          continue;
-        }
-
-        if (product.stock < item.quantity) {
-          unavailableItems.push({
-            cartItemId: item._id,
-            productId: product._id,
-            name: product.name,
-            requestedQuantity: item.quantity,
-            availableStock: product.stock,
-            reason: "INSUFFICIENT_STOCK",
-          });
-
-          continue;
-        }
-
-        availableItems.push({
-          cartItem: item,
-          product,
+      if (item.quantity > product.stock) {
+        unavailableItems.push({
+          productId: product._id,
+          name: product.name,
+          requestedQuantity: item.quantity,
+          availableStock: product.stock,
+          reason: "INSUFFICIENT_STOCK",
         });
       }
+    }
 
-      // ---------------------------------------------------------
-      // 4. Nothing can be ordered
-      // ---------------------------------------------------------
-      if (!availableItems.length) {
-        throw new OrderError(
-          "None of the items in your cart are currently available.",
-          409,
-          {
-            unavailableItems,
-          },
-        );
-      }
-
-      // ---------------------------------------------------------
-      // 5. Calculate total using ONLY available products
-      // ---------------------------------------------------------
-      const totalAmount = availableItems.reduce(
-        (sum, { cartItem, product }) => sum + cartItem.quantity * product.price,
-        0,
+    if (unavailableItems.length) {
+      const error = new Error(
+        "Some items in your cart are no longer available.",
       );
 
-      // ---------------------------------------------------------
-      // 6. Create order
-      // ---------------------------------------------------------
-      const [order] = await Order.create(
+      error.status = 409;
+      error.details = { unavailableItems };
+
+      throw error;
+    }
+
+    // --------------------------------------------------
+    // 4. Calculate total from DB
+    // --------------------------------------------------
+
+    const totalAmount = cart.reduce(
+      (sum, item) => sum + item.quantity * item.productId.price,
+      0,
+    );
+
+    // --------------------------------------------------
+    // 5. Prevent duplicate Stripe order
+    // --------------------------------------------------
+
+    if (stripeSessionId) {
+      const existingOrder = await Order.findOne({
+        stripeSessionId,
+      }).session(session);
+
+      if (existingOrder) {
+        await session.commitTransaction();
+        return existingOrder;
+      }
+    }
+
+    // --------------------------------------------------
+    // 6. Create order
+    // --------------------------------------------------
+
+    const [order] = await Order.create(
+      [
+        {
+          userId,
+          addressId,
+          status: "PLACED",
+          totalAmount,
+
+          paymentStatus: "PAID",
+          paymentMethod: "STRIPE_TEST",
+
+          stripeSessionId,
+          stripePaymentIntentId,
+
+          orderedAt: new Date(),
+          updatedAt: new Date(),
+        },
+      ],
+      { session },
+    );
+
+    const history = [];
+
+    // --------------------------------------------------
+    // 7. Atomically decrement stock
+    // --------------------------------------------------
+
+    for (const item of cart) {
+      const product = item.productId;
+
+      const updatedProduct = await Product.findOneAndUpdate(
+        {
+          _id: product._id,
+          stock: {
+            $gte: item.quantity,
+          },
+        },
+        {
+          $inc: {
+            stock: -item.quantity,
+          },
+        },
+        {
+          new: true,
+          session,
+        },
+      );
+
+      if (!updatedProduct) {
+        const error = new Error(
+          `Stock changed while ordering "${product.name}".`,
+        );
+
+        error.status = 409;
+
+        throw error;
+      }
+
+      const [orderItem] = await OrderItem.create(
         [
           {
-            userId: req.user._id,
-            addressId,
-            status: "PLACED",
-            totalAmount,
-            orderedAt: new Date(),
-            updatedAt: new Date(),
+            orderId: order._id,
+            productId: product._id,
+            vendorId: product.vendorId,
+            name: product.name,
+            quantity: item.quantity,
+            unitPrice: product.price,
+            vendorStatus: "PLACED",
           },
         ],
         { session },
       );
 
-      const history = [];
-
-      // ---------------------------------------------------------
-      // 7. Atomically decrement stock
-      // ---------------------------------------------------------
-      for (const { cartItem, product } of availableItems) {
-        const updatedProduct = await Product.findOneAndUpdate(
-          {
-            _id: product._id,
-
-            // CRITICAL:
-            // Re-check stock inside the transaction.
-            stock: {
-              $gte: cartItem.quantity,
-            },
-          },
-          {
-            $inc: {
-              stock: -cartItem.quantity,
-            },
-          },
-          {
-            new: true,
-            session,
-          },
-        );
-
-        // Another user may have bought the stock between
-        // the cart check and this operation.
-        if (!updatedProduct) {
-          throw new OrderError(
-            `${product.name} is no longer available in the requested quantity.`,
-            409,
-            {
-              productId: product._id,
-              name: product.name,
-              requestedQuantity: cartItem.quantity,
-            },
-          );
-        }
-
-        // -------------------------------------------------------
-        // 8. Create order item
-        // -------------------------------------------------------
-        const [orderItem] = await OrderItem.create(
-          [
-            {
-              orderId: order._id,
-              productId: product._id,
-              vendorId: product.vendorId,
-              name: product.name,
-              quantity: cartItem.quantity,
-              unitPrice: product.price,
-              vendorStatus: "PLACED",
-            },
-          ],
-          { session },
-        );
-
-        // -------------------------------------------------------
-        // 9. Create status history
-        // -------------------------------------------------------
-        history.push({
-          orderId: order._id,
-          orderItemId: orderItem._id,
-          status: "PLACED",
-          updatedBy: req.user._id,
-          remarks: "Order placed",
-        });
-
-        // -------------------------------------------------------
-        // 10. Remove successfully ordered cart item
-        // -------------------------------------------------------
-        await CartItem.deleteOne(
-          {
-            _id: cartItem._id,
-            userId: req.user._id,
-          },
-          { session },
-        );
-      }
-
-      // ---------------------------------------------------------
-      // 11. Remove unavailable items from cart
-      // ---------------------------------------------------------
-      //
-      // They are NOT part of the order.
-      //
-      // We remove them so the user does not repeatedly attempt
-      // to purchase an unavailable item.
-      //
-      const unavailableIds = unavailableItems.map((item) => item.cartItemId);
-
-      if (unavailableIds.length) {
-        await CartItem.deleteMany(
-          {
-            _id: { $in: unavailableIds },
-            userId: req.user._id,
-          },
-          { session },
-        );
-      }
-
-      // ---------------------------------------------------------
-      // 12. Save status history
-      // ---------------------------------------------------------
-      if (history.length) {
-        await OrderStatusHistory.insertMany(history, { session });
-      }
-
-      // ---------------------------------------------------------
-      // 13. Return order ID
-      // ---------------------------------------------------------
-      result = {
+      history.push({
         orderId: order._id,
-        unavailableItems,
-      };
+        orderItemId: orderItem._id,
+        status: "PLACED",
+        updatedBy: userId,
+        remarks: "Payment successful. Order placed.",
+      });
+    }
+
+    // --------------------------------------------------
+    // 8. Tracking history
+    // --------------------------------------------------
+
+    await OrderStatusHistory.insertMany(history, {
+      session,
     });
 
-    // -----------------------------------------------------------
-    // Transaction committed successfully
-    // -----------------------------------------------------------
-    const orderObject = await getOrderObject(result.orderId, req.user);
+    // --------------------------------------------------
+    // 9. Clear cart
+    // --------------------------------------------------
 
-    return ok(
-      res,
+    await CartItem.deleteMany(
       {
-        order: orderObject,
-
-        unavailableItems: result.unavailableItems,
-
-        hasUnavailableItems: result.unavailableItems.length > 0,
-
-        message:
-          result.unavailableItems.length > 0
-            ? "Order placed. Some unavailable items were not included."
-            : "Order placed successfully.",
+        userId,
       },
-      result.unavailableItems.length > 0
-        ? "Order placed with unavailable items excluded."
-        : "Order placed.",
-      201,
+      {
+        session,
+      },
     );
-  } catch (error) {
-    console.error("ORDER TRANSACTION ERROR:", error);
 
-    if (error instanceof OrderError) {
+    // --------------------------------------------------
+    // 10. Commit
+    // --------------------------------------------------
+
+    await session.commitTransaction();
+
+    return await getOrderObject(order._id, {
+      _id: userId,
+      role: "USER",
+    });
+  } catch (error) {
+    if (session.inTransaction()) {
+      await session.abortTransaction();
+    }
+
+    throw error;
+  } finally {
+    await session.endSession();
+  }
+}
+
+async function createOrder(req, res) {
+  try {
+    const order = await createOrderForUser({
+      userId: req.user._id,
+      addressId: req.body.addressId,
+    });
+
+    return ok(res, order, "Order placed successfully.", 201);
+  } catch (error) {
+    if (error.status) {
       return fail(res, error.message, error.status, error.details);
     }
 
-    return fail(res, "Unable to place order. Please try again.", 500);
-  } finally {
-    await session.endSession();
+    throw error;
   }
 }
 
@@ -540,6 +517,7 @@ async function adminList(req, res) {
 
 module.exports = {
   createOrder,
+  createOrderForUser,
   listMyOrders,
   getById,
   tracking,

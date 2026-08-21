@@ -33,7 +33,8 @@ import AdminUsers from "./pages/admin/AdminUsers";
 import AdminOrders from "./pages/admin/AdminOrders";
 import AdminReviews from "./pages/admin/AdminReviews";
 import AdminIssues from "./pages/admin/AdminIssues";
-
+import PaymentSuccess from "./pages/PaymentSuccess";
+import PaymentCancel from "./pages/PaymentCancel";
 export default function App() {
   return (
     <>
@@ -45,6 +46,9 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/vendor/register" element={<VendorRegister />} />
+        <Route path="/payment/success" element={<PaymentSuccess />} />
+
+        <Route path="/payment/cancel" element={<PaymentCancel />} />
 
         <Route path="/products" element={<Products />} />
         <Route path="/products/:id" element={<ProductDetails />} />
@@ -90,7 +94,6 @@ export default function App() {
         {/* Admin Routes */}
         <Route element={<ProtectedRoute roles={["ADMIN"]} />}>
           <Route path="/admin/dashboard" element={<AdminDashboard />} />
-
           <Route path="/admin/vendors" element={<AdminVendors />} />
           <Route path="/admin/users" element={<AdminUsers />} />
           <Route path="/admin/orders" element={<AdminOrders />} />
@@ -104,6 +107,7 @@ export default function App() {
     </>
   );
 }
+
 ===== tilt3d.jsx =====
 import { useRef } from "react";
 
@@ -154,29 +158,43 @@ export default function Tilt3D({ children, className = "", max = 10 }) {
 ===== Navbar.jsx =====
 import { Link, useNavigate } from "react-router-dom";
 import { useApp } from "../../context/AppContext";
+
 export default function Navbar() {
-  const { user, logout, cartItems } = useApp(),
-    navigate = useNavigate();
+  const { user, logout, cartItems } = useApp();
+  const navigate = useNavigate();
+
+  const handleLogout = () => {
+    logout();
+    navigate("/");
+  };
+
   return (
-    <nav className="navbar navbar-expand-lg bg-dark navbar-dark sticky-top">
+    <nav className="navbar navbar-expand-lg bg-dark navbar-dark sticky-top shopsphere-navbar">
       <div className="container">
         <Link className="navbar-brand fw-bold" to="/">
           ShopSphere
         </Link>
+
         <button
           className="navbar-toggler"
+          type="button"
           data-bs-toggle="collapse"
-          data-bs-target="#nav"
+          data-bs-target="#mainNavbar"
+          aria-controls="mainNavbar"
+          aria-expanded="false"
+          aria-label="Toggle navigation"
         >
           <span className="navbar-toggler-icon" />
         </button>
-        <div className="collapse navbar-collapse" id="nav">
-          <ul className="navbar-nav me-auto">
+
+        <div className="collapse navbar-collapse" id="mainNavbar">
+          <ul className="navbar-nav me-auto mb-3 mb-lg-0">
             <li className="nav-item">
               <Link className="nav-link" to="/products">
                 Products
               </Link>
             </li>
+
             {user?.role === "USER" && (
               <>
                 <li className="nav-item">
@@ -184,6 +202,7 @@ export default function Navbar() {
                     Orders
                   </Link>
                 </li>
+
                 <li className="nav-item">
                   <Link className="nav-link" to="/issues">
                     Issues
@@ -191,6 +210,7 @@ export default function Navbar() {
                 </li>
               </>
             )}
+
             {user?.role === "VENDOR" && (
               <li className="nav-item">
                 <Link className="nav-link" to="/vendor/dashboard">
@@ -198,6 +218,7 @@ export default function Navbar() {
                 </Link>
               </li>
             )}
+
             {user?.role === "ADMIN" && (
               <li className="nav-item">
                 <Link className="nav-link" to="/admin/dashboard">
@@ -206,24 +227,27 @@ export default function Navbar() {
               </li>
             )}
           </ul>
-          <div className="d-flex gap-2 align-items-center">
+
+          <div className="navbar-actions d-flex align-items-center gap-2">
             {user?.role === "USER" && (
               <Link className="btn btn-outline-light" to="/cart">
+                <i className="bi bi-cart3 me-1" />
                 Cart ({cartItems.length})
               </Link>
             )}
+
             {user ? (
               <>
                 <Link className="btn btn-light" to="/profile">
+                  <i className="bi bi-person me-1" />
                   {user.name}
                 </Link>
+
                 <button
                   className="btn btn-outline-light"
-                  onClick={() => {
-                    logout();
-                    navigate("/");
-                  }}
+                  onClick={handleLogout}
                 >
+                  <i className="bi bi-box-arrow-right me-1" />
                   Logout
                 </button>
               </>
@@ -232,6 +256,7 @@ export default function Navbar() {
                 <Link className="btn btn-outline-light" to="/vendor/register">
                   Become a Vendor
                 </Link>
+
                 <Link className="btn btn-primary" to="/login">
                   Login
                 </Link>
@@ -705,7 +730,6 @@ import React, {
 import { api } from "../api/client";
 
 const C = createContext(null);
-
 const normalizeProduct = (p) => ({
   ...p,
   id: p._id || p.id,
@@ -718,7 +742,6 @@ const normalizeProduct = (p) => ({
       }
     : null,
 });
-
 const normalizeUser = (u) => ({
   ...u,
   id: u._id || u.id,
@@ -1209,6 +1232,14 @@ export function AppProvider({ children }) {
     setReviews(allReviews.map(normalizeReview));
   }, [products]);
 
+  const createCheckoutSession = async (addressId) => {
+    const data = await api.post("/payments/create-checkout-session", {
+      addressId,
+    });
+
+    return data;
+  };
+
   const value = useMemo(
     () => ({
       user,
@@ -1251,6 +1282,7 @@ export function AppProvider({ children }) {
       deleteReview,
       loadProductReviews,
       deleteReview,
+      createCheckoutSession,
     }),
     [
       user,
@@ -1279,6 +1311,8 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import "bootstrap/dist/css/bootstrap.min.css";
 import "bootstrap-icons/font/bootstrap-icons.css";
+import "bootstrap/dist/js/bootstrap.bundle.min.js";
+
 import "./styles.css";
 import App from "./App";
 import { AppProvider } from "./context/AppContext";
@@ -1414,16 +1448,18 @@ import { Link, useNavigate } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 export default function Cart() {
   const {
-      cartItems,
-      cartTotal,
-      updateCartQty,
-      removeFromCart,
-      addresses,
-      placeOrder,
-      user,
-    } = useApp(),
-    nav = useNavigate(),
-    mine = addresses.filter((a) => a.userId === user.id);
+    cartItems,
+    cartTotal,
+    updateCartQty,
+    removeFromCart,
+    addresses,
+    createCheckoutSession,
+    user,
+  } = useApp();
+  const [paymentLoading, setPaymentLoading] = useState(false);
+  const [paymentError, setPaymentError] = useState("");
+  const nav = useNavigate();
+  const mine = addresses.filter((a) => a.userId === user.id);
   const [address, setAddress] = useState(
     mine.find((a) => a.isDefault)?.id || mine[0]?.id || "",
   );
@@ -1436,6 +1472,28 @@ export default function Cart() {
         </Link>
       </div>
     );
+  const handleCheckout = async () => {
+    if (!address) return;
+
+    try {
+      setPaymentLoading(true);
+      setPaymentError("");
+
+      const data = await createCheckoutSession(address);
+
+      if (!data?.url) {
+        throw new Error("Stripe Checkout URL was not returned.");
+      }
+
+      window.location.href = data.url;
+    } catch (error) {
+      console.error("Stripe checkout error:", error);
+
+      setPaymentError(error.message || "Unable to start payment.");
+    } finally {
+      setPaymentLoading(false);
+    }
+  };
   return (
     <div className="container py-4">
       <h2>Cart</h2>
@@ -1493,16 +1551,31 @@ export default function Cart() {
                   </option>
                 ))}
               </select>
+              {paymentError && (
+                <div className="alert alert-danger">{paymentError}</div>
+              )}
+
               <button
                 className="btn btn-success w-100"
-                disabled={!address}
-                onClick={() => {
-                  const o = placeOrder(address);
-                  if (o) nav(`/orders/${o.id}`);
-                }}
+                disabled={!address || paymentLoading}
+                onClick={handleCheckout}
               >
-                Place Dummy Order
+                {paymentLoading ? (
+                  <>
+                    <span className="spinner-border spinner-border-sm me-2" />
+                    Redirecting to Stripe...
+                  </>
+                ) : (
+                  <>
+                    <i className="bi bi-credit-card me-2" />
+                    Pay with Stripe
+                  </>
+                )}
               </button>
+
+              <div className="small text-muted mt-2 text-center">
+                Development mode — no real money will be charged.
+              </div>
             </div>
           </div>
         </div>
@@ -1849,6 +1922,68 @@ export default function Orders() {
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+===== PaymentCancel.jsx =====
+import { Link } from "react-router-dom";
+
+export default function PaymentCancel() {
+  return (
+    <div className="container py-5">
+      <div className="row justify-content-center">
+        <div className="col-md-7">
+          <div className="card shadow-sm text-center">
+            <div className="card-body p-5">
+              <div className="display-4 text-warning mb-3">
+                <i className="bi bi-x-circle-fill" />
+              </div>
+
+              <h2>Payment Cancelled</h2>
+
+              <p className="text-muted">
+                No order was created. Your cart is still available.
+              </p>
+
+              <Link to="/cart" className="btn btn-primary">
+                Return to Cart
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+===== PaymentSuccess.jsx =====
+import { Link } from "react-router-dom";
+
+export default function PaymentSuccess() {
+  return (
+    <div className="container py-5">
+      <div className="row justify-content-center">
+        <div className="col-md-7">
+          <div className="card shadow-sm text-center">
+            <div className="card-body p-5">
+              <div className="display-4 text-success mb-3">
+                <i className="bi bi-check-circle-fill" />
+              </div>
+
+              <h2>Payment Successful</h2>
+
+              <p className="text-muted">
+                Your test payment was successful. Your order is being created.
+              </p>
+
+              <Link to="/orders" className="btn btn-primary">
+                View My Orders
+              </Link>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -2740,20 +2875,414 @@ export default function AdminVendors() {
 }
 
 ===== VendorDashboard.jsx =====
-import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";export default function VendorDashboard(){const {products,orders,issues,user}=useApp();const ps=products.filter(p=>p.vendorId===user.id),os=orders.filter(o=>o.items.some(i=>i.vendorId===user.id)),is=issues.filter(i=>i.vendorId===user.id),sales=os.reduce((s,o)=>s+o.items.filter(i=>i.vendorId===user.id).reduce((a,i)=>a+i.quantity*i.unitPrice,0),0);return <PortalLayout type="vendor"><div className="py-4"><h2>Vendor Dashboard</h2><div className="row g-3">{[["Products",ps.length],["Orders",os.length],["Low Stock",ps.filter(p=>p.stock<10).length],["Open Issues",is.filter(i=>i.status!=="RESOLVED").length],["Sales",`₹${sales.toLocaleString("en-IN")}`]].map(([a,b])=><div className="col-sm-6 col-xl-3" key={a}><div className="card stat-card"><div className="card-body"><small>{a}</small><div className="fs-2 fw-bold">{b}</div></div></div></div>)}</div></div></PortalLayout>}
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+export default function VendorDashboard() {
+  const { products, orders, issues, user } = useApp();
+  const ps = products.filter((p) => p.vendorId === user.id),
+    os = orders.filter((o) => o.items.some((i) => i.vendorId === user.id)),
+    is = issues.filter((i) => i.vendorId === user.id),
+    sales = os.reduce(
+      (s, o) =>
+        s +
+        o.items
+          .filter((i) => i.vendorId === user.id)
+          .reduce((a, i) => a + i.quantity * i.unitPrice, 0),
+      0,
+    );
+  return (
+    <PortalLayout type="vendor">
+      <div className="py-4">
+        <h2>Vendor Dashboard</h2>
+        <div className="row g-3">
+          {[
+            ["Products", ps.length],
+            ["Orders", os.length],
+            ["Low Stock", ps.filter((p) => p.stock < 10).length],
+            ["Open Issues", is.filter((i) => i.status !== "RESOLVED").length],
+            ["Sales", `₹${sales.toLocaleString("en-IN")}`],
+          ].map(([a, b]) => (
+            <div className="col-sm-6 col-xl-3" key={a}>
+              <div className="card stat-card">
+                <div className="card-body">
+                  <small>{a}</small>
+                  <div className="fs-2 fw-bold">{b}</div>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </PortalLayout>
+  );
+}
 
 ===== VendorIssues.jsx =====
-import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";export default function VendorIssues(){const {issues,user,orders,updateIssue}=useApp();const mine=issues.filter(i=>i.vendorId===user.id||orders.find(o=>o.id===i.orderId)?.items.some(x=>x.vendorId===user.id));return <PortalLayout type="vendor"><div className="py-4"><h2>Customer Issues</h2>{mine.map(i=><div className="card mb-3" key={i.id}><div className="card-body"><div className="d-flex justify-content-between"><h5>#{i.id} — {i.subject}</h5><span className="badge text-bg-secondary">{i.status}</span></div><p>{i.description}</p><button className="btn btn-outline-primary btn-sm me-2" onClick={()=>updateIssue(i.id,{status:"IN_PROGRESS"})}>In Progress</button><button className="btn btn-success btn-sm" onClick={()=>updateIssue(i.id,{status:"RESOLVED",response:"Resolved by vendor."})}>Resolve</button></div></div>)}</div></PortalLayout>}
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+export default function VendorIssues() {
+  const { issues, user, orders, updateIssue } = useApp();
+  const mine = issues.filter(
+    (i) =>
+      i.vendorId === user.id ||
+      orders
+        .find((o) => o.id === i.orderId)
+        ?.items.some((x) => x.vendorId === user.id),
+  );
+  return (
+    <PortalLayout type="vendor">
+      <div className="py-4">
+        <h2>Customer Issues</h2>
+        {mine.map((i) => (
+          <div className="card mb-3" key={i.id}>
+            <div className="card-body">
+              <div className="d-flex justify-content-between">
+                <h5>
+                  #{i.id} — {i.subject}
+                </h5>
+                <span className="badge text-bg-secondary">{i.status}</span>
+              </div>
+              <p>{i.description}</p>
+              <button
+                className="btn btn-outline-primary btn-sm me-2"
+                onClick={() => updateIssue(i.id, { status: "IN_PROGRESS" })}
+              >
+                In Progress
+              </button>
+              <button
+                className="btn btn-success btn-sm"
+                onClick={() =>
+                  updateIssue(i.id, {
+                    status: "RESOLVED",
+                    response: "Resolved by vendor.",
+                  })
+                }
+              >
+                Resolve
+              </button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </PortalLayout>
+  );
+}
 
 ===== VendorOrders.jsx =====
-import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";const next={PLACED:["CONFIRMED"],CONFIRMED:["PACKED"],PACKED:["DISPATCHED"],DISPATCHED:["OUT_FOR_DELIVERY"],OUT_FOR_DELIVERY:["DELIVERED"],DELIVERED:[]};export default function VendorOrders(){const {orders,user,updateVendorOrderStatus}=useApp();const mine=orders.map(o=>({...o,items:o.items.filter(i=>i.vendorId===user.id)})).filter(o=>o.items.length);return <PortalLayout type="vendor"><div className="py-4"><h2>Vendor Orders</h2><p className="text-muted">Status changes affect only your products in a multi-vendor order.</p>{mine.map(o=><div className="card mb-3" key={o.id}><div className="card-header"><strong>Order #{o.id}</strong></div><div className="card-body">{o.items.map(i=><div className="border rounded p-3 mb-2" key={i.id}><div className="row align-items-center"><div className="col-lg-5"><strong>{i.name}</strong><div>Qty: {i.quantity}</div></div><div className="col-lg-3"><span className="badge text-bg-primary">{i.vendorStatus}</span></div><div className="col-lg-4"><select className="form-select" value={i.vendorStatus} onChange={e=>updateVendorOrderStatus(o.id,i.id,e.target.value)} disabled={!next[i.vendorStatus]?.length}><option>{i.vendorStatus}</option>{next[i.vendorStatus]?.map(s=><option key={s}>{s}</option>)}</select></div></div></div>)}</div></div>)}</div></PortalLayout>}
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+const next = {
+  PLACED: ["CONFIRMED"],
+  CONFIRMED: ["PACKED"],
+  PACKED: ["DISPATCHED"],
+  DISPATCHED: ["OUT_FOR_DELIVERY"],
+  OUT_FOR_DELIVERY: ["DELIVERED"],
+  DELIVERED: [],
+};
+export default function VendorOrders() {
+  const { orders, user, updateVendorOrderStatus } = useApp();
+  const mine = orders
+    .map((o) => ({
+      ...o,
+      items: o.items.filter((i) => i.vendorId === user.id),
+    }))
+    .filter((o) => o.items.length);
+  return (
+    <PortalLayout type="vendor">
+      <div className="py-4">
+        <h2>Vendor Orders</h2>
+        <p className="text-muted">
+          Status changes affect only your products in a multi-vendor order.
+        </p>
+        {mine.map((o) => (
+          <div className="card mb-3" key={o.id}>
+            <div className="card-header">
+              <strong>Order #{o.id}</strong>
+            </div>
+            <div className="card-body">
+              {o.items.map((i) => (
+                <div className="border rounded p-3 mb-2" key={i.id}>
+                  <div className="row align-items-center">
+                    <div className="col-lg-5">
+                      <strong>{i.name}</strong>
+                      <div>Qty: {i.quantity}</div>
+                    </div>
+                    <div className="col-lg-3">
+                      <span className="badge text-bg-primary">
+                        {i.vendorStatus}
+                      </span>
+                    </div>
+                    <div className="col-lg-4">
+                      <select
+                        className="form-select"
+                        value={i.vendorStatus}
+                        onChange={(e) =>
+                          updateVendorOrderStatus(o.id, i.id, e.target.value)
+                        }
+                        disabled={!next[i.vendorStatus]?.length}
+                      >
+                        <option>{i.vendorStatus}</option>
+                        {next[i.vendorStatus]?.map((s) => (
+                          <option key={s}>{s}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+    </PortalLayout>
+  );
+}
 
 ===== VendorProductEdit.jsx =====
-import {useEffect,useState} from "react";import {useNavigate,useParams} from "react-router-dom";import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";const empty={name:"",brand:"",category:"ACCESSORIES",price:"",stock:"",description:"",image:""};export default function VendorProductEdit(){const {productId}=useParams(),nav=useNavigate(),{products,user,addProduct,updateProduct}=useApp(),existing=products.find(p=>p.id===+productId&&p.vendorId===user.id);const [f,setF]=useState(empty);useEffect(()=>{if(existing)setF({name:existing.name,brand:existing.brand,category:existing.category,price:existing.price,stock:existing.stock,description:existing.description,image:existing.image})},[existing]);const submit=e=>{e.preventDefault();const d={...f,price:+f.price,stock:+f.stock};existing?updateProduct(existing.id,d):addProduct(d);nav("/vendor/products")};return <PortalLayout type="vendor"><div className="py-4"><h2>{existing?"Edit":"Create"} Product</h2><form className="card card-body row g-3" onSubmit={submit}>{["name","brand","price","stock","image"].map(k=><div className="col-md-6" key={k}><input className="form-control" name={k} placeholder={k} required={k!=="image"} value={f[k]} onChange={e=>setF({...f,[k]:e.target.value})}/></div>)}<div className="col-md-6"><select className="form-select" value={f.category} onChange={e=>setF({...f,category:e.target.value})}>{["ELECTRONICS","MOBILE","LAPTOP","AUDIO","TV","HOME_APPLIANCES","ACCESSORIES","OTHER"].map(x=><option key={x}>{x}</option>)}</select></div><div className="col-12"><textarea className="form-control" rows="4" placeholder="description" required value={f.description} onChange={e=>setF({...f,description:e.target.value})}/></div><div><button className="btn btn-primary">Save</button></div></form></div></PortalLayout>}
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
 
+const empty = {
+  name: "",
+  brand: "",
+  category: "ACCESSORIES",
+  price: "",
+  stock: "",
+  description: "",
+  image: "",
+};
+
+export default function VendorProductEdit() {
+  const { productId } = useParams();
+  const nav = useNavigate();
+
+  const {
+    products,
+    user,
+    addProduct,
+    updateProduct,
+  } = useApp();
+
+  const existing = products.find(
+    (p) =>
+      String(p.id) === String(productId) &&
+      String(p.vendorId) === String(user.id)
+  );
+
+  const [f, setF] = useState(empty);
+
+  useEffect(() => {
+    if (existing) {
+      setF({
+        name: existing.name || "",
+        brand: existing.brand || "",
+        category: existing.category || "ACCESSORIES",
+        price: existing.price ?? "",
+        stock: existing.stock ?? "",
+        description: existing.description || "",
+        image: existing.image || "",
+      });
+    }
+  }, [existing]);
+
+  const submit = async (e) => {
+    e.preventDefault();
+
+    const data = {
+      ...f,
+      price: Number(f.price),
+      stock: Number(f.stock),
+    };
+
+    try {
+      if (existing) {
+        await updateProduct(existing.id, data);
+      } else {
+        await addProduct(data);
+      }
+
+      nav("/vendor/products");
+    } catch (error) {
+      console.error("Product save error:", error);
+      alert(error.message || "Failed to save product.");
+    }
+  };
+
+  return (
+    <PortalLayout type="vendor">
+      <div className="py-4">
+        <h2>{existing ? "Edit Product" : "Create Product"}</h2>
+
+        <form
+          className="card card-body row g-3"
+          onSubmit={submit}
+        >
+          {["name", "brand", "price", "stock", "image"].map((key) => (
+            <div className="col-md-6" key={key}>
+              <input
+                className="form-control"
+                name={key}
+                placeholder={key}
+                type={
+                  key === "price" || key === "stock"
+                    ? "number"
+                    : "text"
+                }
+                required={key !== "image"}
+                value={f[key]}
+                onChange={(e) =>
+                  setF({
+                    ...f,
+                    [key]: e.target.value,
+                  })
+                }
+              />
+            </div>
+          ))}
+
+          <div className="col-md-6">
+            <select
+              className="form-select"
+              value={f.category}
+              onChange={(e) =>
+                setF({
+                  ...f,
+                  category: e.target.value,
+                })
+              }
+            >
+              {[
+                "ELECTRONICS",
+                "MOBILE",
+                "LAPTOP",
+                "AUDIO",
+                "TV",
+                "HOME_APPLIANCES",
+                "ACCESSORIES",
+                "OTHER",
+              ].map((category) => (
+                <option key={category} value={category}>
+                  {category}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="col-12">
+            <textarea
+              className="form-control"
+              rows="4"
+              placeholder="description"
+              required
+              value={f.description}
+              onChange={(e) =>
+                setF({
+                  ...f,
+                  description: e.target.value,
+                })
+              }
+            />
+          </div>
+
+          <div>
+            <button className="btn btn-primary" type="submit">
+              {existing ? "Update Product" : "Create Product"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </PortalLayout>
+  );
+}
 ===== VendorProducts.jsx =====
-import {Link} from "react-router-dom";import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";export default function VendorProducts(){const {products,user,deleteProduct}=useApp();const mine=products.filter(p=>p.vendorId===user.id);return <PortalLayout type="vendor"><div className="py-4"><div className="d-flex justify-content-between"><h2>Product Management</h2><Link className="btn btn-primary" to="/vendor/products/create">Add Product</Link></div><div className="card mt-3"><div className="card-body table-responsive"><table className="table"><thead><tr><th>Product</th><th>Price</th><th>Stock</th><th>Actions</th></tr></thead><tbody>{mine.map(p=><tr key={p.id}><td>{p.name}</td><td>₹{p.price.toLocaleString("en-IN")}</td><td>{p.stock}</td><td><Link className="btn btn-sm btn-outline-primary me-2" to={`/vendor/products/${p.id}/edit`}>Edit</Link><button className="btn btn-sm btn-outline-danger" onClick={()=>deleteProduct(p.id)}>Delete</button></td></tr>)}</tbody></table></div></div></div></PortalLayout>}
+import { Link } from "react-router-dom";
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+export default function VendorProducts() {
+  const { products, user, deleteProduct } = useApp();
+  const mine = products.filter((p) => p.vendorId === user.id);
+  return (
+    <PortalLayout type="vendor">
+      <div className="py-4">
+        <div className="d-flex justify-content-between">
+          <h2>Product Management</h2>
+          <Link className="btn btn-primary" to="/vendor/products/create">
+            Add Product
+          </Link>
+        </div>
+        <div className="card mt-3">
+          <div className="card-body table-responsive">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Product</th>
+                  <th>Price</th>
+                  <th>Stock</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {mine.map((p) => (
+                  <tr key={p.id}>
+                    <td>{p.name}</td>
+                    <td>₹{p.price.toLocaleString("en-IN")}</td>
+                    <td>{p.stock}</td>
+                    <td>
+                      <Link
+                        className="btn btn-sm btn-outline-primary me-2"
+                        to={`/vendor/products/${p.id}/edit`}
+                      >
+                        Edit
+                      </Link>
+                      <button
+                        className="btn btn-sm btn-outline-danger"
+                        onClick={() => deleteProduct(p.id)}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </PortalLayout>
+  );
+}
 
 ===== VendorProfile.jsx =====
-import PortalLayout from "../../components/common/PortalLayout";import {useApp} from "../../context/AppContext";export default function VendorProfile(){const {user,vendors}=useApp(),v=vendors.find(x=>x.userId===user.id);return <PortalLayout type="vendor"><div className="py-4"><h2>Vendor Profile</h2><div className="card"><div className="card-body"><p><strong>Store:</strong> {v?.storeName}</p><p><strong>Account:</strong> {user.email}</p><p><strong>Address:</strong> {v?.storeAddress}</p><p><strong>Status:</strong> <span className="badge text-bg-success">{v?.status}</span></p></div></div></div></PortalLayout>}
+import PortalLayout from "../../components/common/PortalLayout";
+import { useApp } from "../../context/AppContext";
+export default function VendorProfile() {
+  const { user, vendors } = useApp(),
+    v = vendors.find((x) => x.userId === user.id);
+  return (
+    <PortalLayout type="vendor">
+      <div className="py-4">
+        <h2>Vendor Profile</h2>
+        <div className="card">
+          <div className="card-body">
+            <p>
+              <strong>Store:</strong> {v?.storeName}
+            </p>
+            <p>
+              <strong>Account:</strong> {user.email}
+            </p>
+            <p>
+              <strong>Address:</strong> {v?.storeAddress}
+            </p>
+            <p>
+              <strong>Status:</strong>{" "}
+              <span className="badge text-bg-success">{v?.status}</span>
+            </p>
+          </div>
+        </div>
+      </div>
+    </PortalLayout>
+  );
+}
 

@@ -32,7 +32,8 @@ import AdminUsers from "./pages/admin/AdminUsers";
 import AdminOrders from "./pages/admin/AdminOrders";
 import AdminReviews from "./pages/admin/AdminReviews";
 import AdminIssues from "./pages/admin/AdminIssues";
-
+import PaymentSuccess from "./pages/PaymentSuccess";
+import PaymentCancel from "./pages/PaymentCancel";
 export default function App() {
   return (
     <>
@@ -44,6 +45,9 @@ export default function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
         <Route path="/vendor/register" element={<VendorRegister />} />
+        <Route path="/payment/success" element={<PaymentSuccess />} />
+
+        <Route path="/payment/cancel" element={<PaymentCancel />} />
 
         <Route path="/products" element={<Products />} />
         <Route path="/products/:id" element={<ProductDetails />} />
@@ -89,7 +93,6 @@ export default function App() {
         {/* Admin Routes */}
         <Route element={<ProtectedRoute roles={["ADMIN"]} />}>
           <Route path="/admin/dashboard" element={<AdminDashboard />} />
-
           <Route path="/admin/vendors" element={<AdminVendors />} />
           <Route path="/admin/users" element={<AdminUsers />} />
           <Route path="/admin/orders" element={<AdminOrders />} />
