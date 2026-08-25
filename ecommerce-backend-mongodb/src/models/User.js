@@ -2,7 +2,12 @@ const mongoose = require("mongoose");
 
 const schema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true },
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
     email: {
       type: String,
       required: true,
@@ -11,14 +16,44 @@ const schema = new mongoose.Schema(
       trim: true,
       index: true,
     },
-    phone: { type: String, trim: true },
-    passwordHash: { type: String, required: true, select: false },
+
+    phone: {
+      type: String,
+      trim: true,
+    },
+
+    /*
+     * Local email/password accounts can keep this field.
+     *
+     * Auth0 users do not need a local password hash.
+     */
+    passwordHash: {
+      type: String,
+      select: false,
+    },
+
+    /*
+     * Auth0 user identifier.
+     *
+     * Examples:
+     *
+     * google-oauth2|123456789
+     * auth0|123456789
+     */
+    auth0Sub: {
+      type: String,
+      unique: true,
+      sparse: true,
+      index: true,
+    },
+
     role: {
       type: String,
       enum: ["USER", "VENDOR", "ADMIN"],
       default: "USER",
       index: true,
     },
+
     status: {
       type: String,
       enum: ["ACTIVE", "DISABLED"],
@@ -26,7 +61,9 @@ const schema = new mongoose.Schema(
       index: true,
     },
   },
-  { timestamps: true },
+  {
+    timestamps: true,
+  },
 );
 
 module.exports = mongoose.model("User", schema);

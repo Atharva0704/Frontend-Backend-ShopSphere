@@ -6,9 +6,13 @@ import React, {
   useMemo,
   useState,
 } from "react";
-import { api } from "../api/client";
+
+import { useAuth0 } from "@auth0/auth0-react";
+
+import { api, configureAccessTokenGetter } from "../api/client";
 
 const C = createContext(null);
+
 const normalizeProduct = (p) => ({
   ...p,
   id: p._id || p.id,
@@ -21,6 +25,7 @@ const normalizeProduct = (p) => ({
       }
     : null,
 });
+
 const normalizeUser = (u) => ({
   ...u,
   id: u._id || u.id,
@@ -55,6 +60,7 @@ const normalizeOrder = (o) => ({
   id: o._id || o.id,
   userId: o.userId?._id || o.userId,
   addressId: o.addressId?._id || o.addressId,
+
   items: (o.items || []).map((i) => ({
     ...i,
     id: i._id || i.id,
@@ -75,63 +81,157 @@ const normalizeIssue = (i) => ({
 });
 
 export function AppProvider({ children }) {
-  const [user, setUser] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem("shopsphereUser") || "null");
-    } catch {
-      return null;
-    }
-  });
+  const {
+    isAuthenticated,
+    isLoading: authLoading,
+    loginWithRedirect,
+    logout: auth0Logout,
+    getAccessTokenSilently,
+  } = useAuth0();
 
+  /*
+   * This token is only for legacy ShopSphere
+   * email/password accounts.
+   *
+   * Auth0 accounts use getAccessTokenSilently().
+   */
   const [token, setToken] = useState(() =>
-    localStorage.getItem("shopsphereToken"),
+    localStorage.getItem("shopsphere_token"),
   );
+
+  const [user, setUser] = useState(null);
+
   const [products, setProducts] = useState([]);
+
   const [cartItems, setCartItems] = useState([]);
+
   const [cartTotal, setCartTotal] = useState(0);
+
   const [orders, setOrders] = useState([]);
-  const [addresses, setAddresses] = useState([]);
-  const [reviews, setReviews] = useState([]);
+
   const [issues, setIssues] = useState([]);
-  const [users, setUsers] = useState([]);
+
   const [vendors, setVendors] = useState([]);
+
+  const [addresses, setAddresses] = useState([]);
+
+  const [reviews, setReviews] = useState([]);
+
+  const [users, setUsers] = useState([]);
+
   const [loading, setLoading] = useState(true);
 
+  /*
+   * ---------------------------------------------------------
+   * API TOKEN PROVIDER
+   * ---------------------------------------------------------
+   */
   useEffect(() => {
-    if (user) localStorage.setItem("shopsphereUser", JSON.stringify(user));
-    else localStorage.removeItem("shopsphereUser");
-  }, [user]);
+    configureAccessTokenGetter(async () => {
+      /*
+       * Legacy local JWT first.
+       */
+      if (token) {
+        return token;
+      }
 
-  useEffect(() => {
-    if (token) localStorage.setItem("shopsphereToken", token);
-    else localStorage.removeItem("shopsphereToken");
-  }, [token]);
+      /*
+       * Auth0 access token.
+       */
+      if (!isAuthenticated) {
+        return null;
+      }
 
+      return getAccessTokenSilently({
+        authorizationParams: {
+          audience: import.meta.env.VITE_AUTH0_AUDIENCE,
+          scope: "openid profile email",
+        },
+      });
+    });
+  }, [token, isAuthenticated, getAccessTokenSilently]);
+
+  /*
+   * ---------------------------------------------------------
+   * PRODUCTS
+   * ---------------------------------------------------------
+   */
   const loadProducts = useCallback(async () => {
     const data = await api.get("/products?limit=100");
+
     setProducts((data.items || []).map(normalizeProduct));
+
     return data;
   }, []);
 
+  /*
+   * ---------------------------------------------------------
+   * CART
+   * ---------------------------------------------------------
+   */
   const loadCart = useCallback(async () => {
     if (!user || user.role !== "USER") {
       setCartItems([]);
       setCartTotal(0);
       return;
     }
+
     const data = await api.get("/cart");
+
     const items = (data.items || []).map((i) => ({
       ...i,
       id: i.id || i._id,
       productId: i.productId?._id || i.productId,
       product: normalizeProduct(i.product || {}),
     }));
+
     setCartItems(items);
     setCartTotal(data.total || 0);
   }, [user]);
 
+  /*
+   * ---------------------------------------------------------
+   * AUTHENTICATED SHOPSPHERE USER
+   * ---------------------------------------------------------
+   */
+  const loadAuthenticatedUser = useCallback(async () => {
+    if (!isAuthenticated && !token) {
+      setUser(null);
+      return null;
+    }
+
+    try {
+      const data = await api.get("/auth/me");
+
+      const nextUser = normalizeUser(data);
+
+      setUser(nextUser);
+
+      return nextUser;
+    } catch (error) {
+      console.error("Failed to load authenticated ShopSphere user:", error);
+
+      if (error.status === 401 || error.status === 403) {
+        localStorage.removeItem("shopsphere_token");
+
+        setToken(null);
+      }
+
+      setUser(null);
+
+      return null;
+    }
+  }, [isAuthenticated, token]);
+
+  /*
+   * ---------------------------------------------------------
+   * USER-SPECIFIC DATA
+   * ---------------------------------------------------------
+   */
   const loadUserData = useCallback(async () => {
-    if (!user) return;
+    if (!user) {
+      return;
+    }
 
     if (user.role === "USER") {
       const [addressData, orderData, issueData] = await Promise.all([
@@ -157,7 +257,9 @@ export function AppProvider({ children }) {
       ]);
 
       setVendors([normalizeVendor(vendorData)]);
+
       setOrders((orderData || []).map(normalizeOrder));
+
       setIssues((issueData || []).map(normalizeIssue));
     }
 
@@ -181,31 +283,44 @@ export function AppProvider({ children }) {
     }
   }, [user, loadCart]);
 
+  /*
+   * ---------------------------------------------------------
+   * AUTH BOOTSTRAP
+   * ---------------------------------------------------------
+   */
   useEffect(() => {
     let active = true;
+
+    if (authLoading) {
+      return undefined;
+    }
 
     (async () => {
       try {
         await loadProducts();
 
-        if (token) {
-          const me = await api.get("/auth/me");
-          if (active) setUser(normalizeUser(me));
+        const me = await loadAuthenticatedUser();
+
+        if (active && me) {
+          setUser(me);
         }
       } catch (error) {
-        if (error.status === 401 || error.status === 403) {
-          setToken(null);
+        console.error("ShopSphere authentication bootstrap failed:", error);
+
+        if (active) {
           setUser(null);
         }
       } finally {
-        if (active) setLoading(false);
+        if (active) {
+          setLoading(false);
+        }
       }
     })();
 
     return () => {
       active = false;
     };
-  }, [token, loadProducts]);
+  }, [authLoading, loadProducts, loadAuthenticatedUser]);
 
   useEffect(() => {
     if (!loading && user) {
@@ -213,22 +328,68 @@ export function AppProvider({ children }) {
     }
   }, [loading, user, loadUserData]);
 
+  /*
+   * ---------------------------------------------------------
+   * LEGACY EMAIL/PASSWORD LOGIN
+   * ---------------------------------------------------------
+   */
   const login = async (email, password) => {
     try {
-      const data = await api.post("/auth/login", { email, password });
+      const data = await api.post("/auth/login", {
+        email,
+        password,
+      });
+
       const nextUser = normalizeUser(data.user);
+
+      localStorage.setItem("shopsphere_token", data.token);
+
       setToken(data.token);
+
       setUser(nextUser);
+
       await loadProducts();
-      return { ok: true, user: nextUser };
+
+      return {
+        ok: true,
+        user: nextUser,
+      };
     } catch (error) {
-      return { ok: false, message: error.message };
+      return {
+        ok: false,
+        message: error.message,
+      };
     }
   };
 
+  /*
+   * ---------------------------------------------------------
+   * AUTH0 LOGIN
+   * ---------------------------------------------------------
+   */
+  const loginWithAuth0 = async (returnTo = "/user/home") => {
+    await loginWithRedirect({
+      appState: {
+        returnTo,
+      },
+      authorizationParams: {
+        audience: import.meta.env.VITE_AUTH0_AUDIENCE,
+        scope: "openid profile email",
+      },
+    });
+  };
+
+  /*
+   * ---------------------------------------------------------
+   * LOGOUT
+   * ---------------------------------------------------------
+   */
   const logout = () => {
-    setUser(null);
+    localStorage.removeItem("shopsphere_token");
+
     setToken(null);
+    setUser(null);
+
     setCartItems([]);
     setCartTotal(0);
     setAddresses([]);
@@ -237,78 +398,133 @@ export function AppProvider({ children }) {
     setReviews([]);
     setUsers([]);
     setVendors([]);
+
+    if (isAuthenticated) {
+      auth0Logout({
+        logoutParams: {
+          returnTo: window.location.origin,
+        },
+      });
+    }
   };
 
+  /*
+   * ---------------------------------------------------------
+   * REGISTRATION
+   * ---------------------------------------------------------
+   */
   const registerUser = async (data) => {
     try {
       await api.post("/auth/register", data);
-      return { ok: true };
+
+      return {
+        ok: true,
+      };
     } catch (error) {
-      return { ok: false, message: error.message };
+      return {
+        ok: false,
+        message: error.message,
+      };
     }
   };
 
   const registerVendor = async (data) => {
     try {
       await api.post("/auth/vendor/register", data);
-      return { ok: true };
+
+      return {
+        ok: true,
+      };
     } catch (error) {
-      return { ok: false, message: error.message };
+      return {
+        ok: false,
+        message: error.message,
+      };
     }
   };
 
+  /*
+   * ---------------------------------------------------------
+   * CART FUNCTIONS
+   * ---------------------------------------------------------
+   */
   const addToCart = async (product, quantity = 1) => {
-    if (!user || user.role !== "USER" || !product?.stock) return;
-    try {
-      await api.post("/cart/items", {
-        productId: product.id,
-        quantity,
-      });
-      await loadCart();
-    } catch (error) {
-      throw error;
+    if (!user || user.role !== "USER" || !product?.stock) {
+      return;
     }
+
+    await api.post("/cart/items", {
+      productId: product.id,
+      quantity,
+    });
+
+    await loadCart();
   };
 
   const removeFromCart = async (id) => {
     const item = cartItems.find((x) => x.productId === id);
-    if (!item) return;
+
+    if (!item) {
+      return;
+    }
+
     await api.delete(`/cart/items/${item.id}`);
+
     await loadCart();
   };
 
   const updateCartQty = async (id, quantity) => {
     const item = cartItems.find((x) => x.productId === id);
-    if (!item) return;
 
-    if (quantity <= 0) {
-      await removeFromCart(id);
+    if (!item) {
       return;
     }
 
-    await api.patch(`/cart/items/${item.id}`, { quantity });
+    if (quantity <= 0) {
+      await removeFromCart(id);
+
+      return;
+    }
+
+    await api.patch(`/cart/items/${item.id}`, {
+      quantity,
+    });
+
     await loadCart();
   };
 
+  /*
+   * ---------------------------------------------------------
+   * ORDERS
+   * ---------------------------------------------------------
+   */
   const placeOrder = async (addressId) => {
-    const data = await api.post("/orders", { addressId });
+    const data = await api.post("/orders", {
+      addressId,
+    });
+
     const order = normalizeOrder(data);
+
     await Promise.all([loadCart(), loadProducts()]);
+
     setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
+
     return order;
   };
 
   const loadOrder = async (id) => {
     const data = await api.get(`/orders/${id}`);
+
     return normalizeOrder(data);
   };
 
   const updateVendorOrderStatus = async (orderId, itemId, status) => {
     const data = await api.patch(
       `/orders/vendor/${orderId}/items/${itemId}/status`,
-      { status },
+      {
+        status,
+      },
     );
-    const updated = data;
 
     setOrders((prev) =>
       prev.map((o) =>
@@ -318,7 +534,12 @@ export function AppProvider({ children }) {
               ...o,
               items: o.items.map((i) =>
                 i.id === itemId
-                  ? { ...i, ...updated, id: itemId, vendorStatus: status }
+                  ? {
+                      ...i,
+                      ...data,
+                      id: itemId,
+                      vendorStatus: status,
+                    }
                   : i,
               ),
             },
@@ -326,13 +547,16 @@ export function AppProvider({ children }) {
     );
 
     const refreshed = await api.get("/orders/vendor/list");
+
     setOrders((refreshed || []).map(normalizeOrder));
   };
 
   const updateAdminOrderStatus = async (orderId, itemId, status) => {
     const data = await api.patch(
       `/orders/admin/${orderId}/items/${itemId}/status`,
-      { status },
+      {
+        status,
+      },
     );
 
     setOrders((prev) =>
@@ -343,7 +567,12 @@ export function AppProvider({ children }) {
               ...o,
               items: o.items.map((i) =>
                 i.id === itemId
-                  ? { ...i, ...data, id: itemId, vendorStatus: status }
+                  ? {
+                      ...i,
+                      ...data,
+                      id: itemId,
+                      vendorStatus: status,
+                    }
                   : i,
               ),
             },
@@ -351,30 +580,50 @@ export function AppProvider({ children }) {
     );
 
     const refreshed = await api.get("/orders/admin/list");
+
     setOrders((refreshed || []).map(normalizeOrder));
   };
 
+  /*
+   * ---------------------------------------------------------
+   * ISSUES
+   * ---------------------------------------------------------
+   */
   const addIssue = async (data) => {
     const created = await api.post("/issues", data);
+
     const issue = normalizeIssue(created);
+
     setIssues((prev) => [issue, ...prev]);
+
     return issue;
   };
 
   const updateIssue = async (id, data) => {
     const updated = await api.patch(`/issues/${id}`, data);
+
     const issue = normalizeIssue(updated);
+
     setIssues((prev) => prev.map((x) => (x.id === id ? issue : x)));
+
     return issue;
   };
 
+  /*
+   * ---------------------------------------------------------
+   * PRODUCTS
+   * ---------------------------------------------------------
+   */
   const addProduct = async (data) => {
     const created = await api.post("/products", {
       ...data,
       imageUrl: data.image || data.imageUrl || "",
     });
+
     const product = normalizeProduct(created);
+
     setProducts((prev) => [product, ...prev]);
+
     return product;
   };
 
@@ -383,42 +632,67 @@ export function AppProvider({ children }) {
       ...data,
       imageUrl: data.image || data.imageUrl || "",
     });
+
     const product = normalizeProduct(updated);
+
     setProducts((prev) => prev.map((p) => (p.id === id ? product : p)));
+
     return product;
   };
 
   const deleteProduct = async (id) => {
     await api.delete(`/products/${id}`);
+
     setProducts((prev) => prev.filter((p) => p.id !== id));
   };
 
+  /*
+   * ---------------------------------------------------------
+   * ADDRESSES
+   * ---------------------------------------------------------
+   */
   const addAddress = async (data) => {
     const created = await api.post("/addresses", data);
+
     setAddresses((prev) => [normalizeAddress(created), ...prev]);
   };
 
   const updateAddress = async (id, data) => {
     const updated = await api.put(`/addresses/${id}`, data);
+
     const address = normalizeAddress(updated);
+
     setAddresses((prev) => prev.map((a) => (a.id === id ? address : a)));
   };
 
   const deleteAddress = async (id) => {
     await api.delete(`/addresses/${id}`);
+
     await loadUserData();
   };
 
   const setDefaultAddress = async (id) => {
     const updated = await api.patch(`/addresses/${id}/default`, {});
+
     const address = normalizeAddress(updated);
+
     setAddresses((prev) =>
       prev.map((a) =>
-        a.userId === user.id ? { ...a, isDefault: a.id === address.id } : a,
+        a.userId === user.id
+          ? {
+              ...a,
+              isDefault: a.id === address.id,
+            }
+          : a,
       ),
     );
   };
 
+  /*
+   * ---------------------------------------------------------
+   * REVIEWS
+   * ---------------------------------------------------------
+   */
   const addReview = async (productId, rating, review) => {
     const created = await api.post(`/reviews/product/${productId}`, {
       rating: Number(rating),
@@ -442,6 +716,7 @@ export function AppProvider({ children }) {
 
     return normalized;
   };
+
   const updateReview = async (id, data) => {
     const updated = await api.put(`/reviews/${id}`, data);
 
@@ -477,30 +752,47 @@ export function AppProvider({ children }) {
     await loadProducts();
   };
 
+  /*
+   * ---------------------------------------------------------
+   * ADMIN
+   * ---------------------------------------------------------
+   */
   const approveVendor = async (id) => {
     const updated = await api.patch(`/admin/vendors/${id}/approve`, {});
+
     const vendor = normalizeVendor(updated);
+
     setVendors((prev) => prev.map((v) => (v.id === id ? vendor : v)));
   };
 
   const rejectVendor = async (id) => {
     const updated = await api.patch(`/admin/vendors/${id}/reject`, {});
+
     const vendor = normalizeVendor(updated);
+
     setVendors((prev) => prev.map((v) => (v.id === id ? vendor : v)));
   };
 
   const deleteVendor = async (id) => {
     await api.delete(`/admin/vendors/${id}`);
+
     setVendors((prev) => prev.filter((v) => v.id !== id));
   };
 
   const updateUserStatus = async (id, status) => {
-    const updated = await api.patch(`/admin/users/${id}/status`, { status });
+    const updated = await api.patch(`/admin/users/${id}/status`, {
+      status,
+    });
+
     const next = normalizeUser(updated);
+
     setUsers((prev) => prev.map((u) => (u.id === id ? next : u)));
   };
+
   const loadReviews = useCallback(async () => {
-    if (!products.length) return;
+    if (!products.length) {
+      return;
+    }
 
     const results = await Promise.all(
       products.map((p) => api.get(`/reviews/product/${p.id}`).catch(() => [])),
@@ -511,6 +803,11 @@ export function AppProvider({ children }) {
     setReviews(allReviews.map(normalizeReview));
   }, [products]);
 
+  /*
+   * ---------------------------------------------------------
+   * STRIPE
+   * ---------------------------------------------------------
+   */
   const createCheckoutSession = async (addressId) => {
     const data = await api.post("/payments/create-checkout-session", {
       addressId,
@@ -519,54 +816,72 @@ export function AppProvider({ children }) {
     return data;
   };
 
+  /*
+   * ---------------------------------------------------------
+   * CONTEXT VALUE
+   * ---------------------------------------------------------
+   */
   const value = useMemo(
     () => ({
       user,
       token,
-      loading,
+      loading: loading || authLoading,
+
       users,
+
       login,
+      loginWithAuth0,
       logout,
+
       registerUser,
       registerVendor,
+
       cartItems,
       cartTotal,
+
       addToCart,
       removeFromCart,
       updateCartQty,
+
       orders,
       placeOrder,
       loadOrder,
       updateVendorOrderStatus,
       updateAdminOrderStatus,
+
       products,
       addProduct,
       updateProduct,
       deleteProduct,
+
       issues,
       addIssue,
       updateIssue,
+
       vendors,
       approveVendor,
       rejectVendor,
       deleteVendor,
+
       addresses,
       addAddress,
       updateAddress,
       deleteAddress,
       setDefaultAddress,
+
       reviews,
       addReview,
       updateReview,
       deleteReview,
       loadProductReviews,
-      deleteReview,
+
       createCheckoutSession,
     }),
     [
       user,
       token,
       loading,
+      authLoading,
       users,
       cartItems,
       cartTotal,

@@ -28,10 +28,6 @@ app.use(
   }),
 );
 
-// --------------------------------------------------
-// Stripe webhook MUST come BEFORE express.json()
-// --------------------------------------------------
-
 app.post(
   "/api/payments/webhook",
   express.raw({ type: "application/json" }),
@@ -65,7 +61,6 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// API routes
 // API routes
 app.use("/api", routes);
 
