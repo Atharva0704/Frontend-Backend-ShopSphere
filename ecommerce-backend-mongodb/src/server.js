@@ -17,7 +17,7 @@ const PORT = process.env.PORT || 5000;
     console.log("Product RAG ingestion completed.");
 
     // 3. Start Express
-    app.listen(PORT, () => {
+    app.listen(PORT, "0.0.0.0", () => {
       console.log(`ShopSphere API running on http://localhost:${PORT}`);
     });
   } catch (error) {
